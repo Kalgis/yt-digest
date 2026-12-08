@@ -1,0 +1,33 @@
+# Local database, Takeout archives, and backups (NEVER commit)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local environment secrets and machine-specific paths
+.env
+.env.local
+.env.*.local
+
+# Logs and archives
+*.log
+*.zip
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

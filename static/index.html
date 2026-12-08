@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="yt-dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f0f0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="YT Digest" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <title>YT Digest — Inteligentny Inbox YouTube</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="sticky-chrome">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">▶ YT</div>
+      <div>
+        <h1 data-i18n="app_title">YT Digest</h1>
+        <div class="brand-sub" id="stats-subtitle" data-i18n="stats_loading">Ładowanie statystyk...</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="pill hidden" id="sync-pill">RSS: synchronizacja...</span>
+      <span class="pill hidden" id="digest-pill">Digest: generowanie...</span>
+      <span class="pill" id="llm-pill">Silnik AI: ...</span>
+      <button class="btn btn-sm" id="btn-toggle-lang" title="Zmień język interfejsu PL / EN">PL / EN</button>
+      <button class="btn btn-sm" id="btn-toggle-theme" title="Motyw YouTube Dark / Light">☀️ Light</button>
+      <button class="btn btn-sm" id="btn-morning-routine" data-i18n="btn_morning_pill" data-i18n-title="btn_morning_pill_title" title="1-klik: odświeża RSS, dopasowuje Smart Kolekcje i generuje Digest dnia">☀️ Poranna Pigułka</button>
+      <button class="btn btn-sm" id="btn-shortcuts-help" title="Skróty klawiszowe (?)">?</button>
+      <button class="btn" id="btn-open-add-url" data-i18n="btn_add_url">+ Dodaj film (URL)</button>
+      <button class="btn btn-primary" id="btn-sync-rss" data-i18n="btn_sync_rss">Odśwież subskrypcje (RSS)</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="main-tabs">
+    <button class="tab-btn" data-tab="digest" data-i18n="tab_digest">Digest dnia</button>
+    <button class="tab-btn active" data-tab="inbox" data-i18n="tab_inbox">Inbox</button>
+    <button class="tab-btn" data-tab="explore" data-i18n="tab_explore">Do sprawdzenia</button>
+    <button class="tab-btn" data-tab="folders" data-i18n="tab_folders">Foldery</button>
+    <button class="tab-btn" data-tab="topics" data-i18n="tab_topics">Tematy i Kolekcje</button>
+    <button class="tab-btn" data-tab="collabs" data-i18n="tab_collabs">Radar Collabów</button>
+    <button class="tab-btn" data-tab="channels" data-i18n="tab_channels">Kanały i Reputacja</button>
+    <button class="tab-btn" data-tab="settings" data-i18n="tab_settings">Profil Gustu i Ustawienia</button>
+  </nav>
+  </div>
+
+  <main class="container">
+    <!-- TAB 0: DAILY DIGEST -->
+    <section class="tab-panel" id="tab-digest">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">
+              <span data-i18n="digest_title">Digest Dnia i Tygodnia</span>
+              <span class="help-tip" data-i18n-tip="help_digest_tip" data-tip="Digest łączy analizy AI z ostatnich 24h lub 7 dni. Gdy zaznaczysz 'Uwzględnij też obejrzane', zobaczysz osobno filmy do nadrobienia i wnioski z już obejrzanych.">?</span>
+            </h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="digest_subtitle">Obejmuje cały wybrany dzień lub ostatnie 7 dni — również filmy już obejrzane.</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select class="select" id="digest-period">
+              <option value="day" data-i18n="digest_period_day">Cały dzisiejszy dzień (24h)</option>
+              <option value="week" data-i18n="digest_period_week">Ostatnie 7 dni (Tydzień)</option>
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.84rem; cursor:pointer;">
+              <input type="checkbox" id="digest-include-watched" checked />
+              <span data-i18n="digest_include_watched">Uwzględnij też obejrzane</span>
+            </label>
+            <select class="select" id="digest-date-select" style="min-width:170px;">
+              <option value="" data-i18n="digest_no_saved">Brak zapisanych dni</option>
+            </select>
+            <button class="btn btn-sm" id="btn-digest-copy-nlm" data-i18n="digest_copy_nlm">Kopiuj paczkę do NotebookLM (Audio)</button>
+            <button class="btn btn-primary" id="btn-generate-digest" data-i18n="digest_generate_btn">Generuj / Odśwież teraz</button>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div class="time-budget-bar" id="digest-time-budget">
+            <span class="muted" style="font-size:0.82rem;" data-i18n="time_budget_label">Ile mam czasu:</span>
+            <button class="chip-pill active" data-digest-budget="all" data-i18n="time_all">Wszystkie</button>
+            <button class="chip-pill" data-digest-budget="5" data-i18n="time_5">≤ 5 min</button>
+            <button class="chip-pill" data-digest-budget="15" data-i18n="time_15">≤ 15 min</button>
+            <button class="chip-pill" data-digest-budget="30" data-i18n="time_30">≤ 30 min</button>
+            <button class="chip-pill" data-digest-budget="60" data-i18n="time_60">≤ 60 min</button>
+          </div>
+          <div class="muted" id="digest-status-banner" style="font-size:0.84rem;"></div>
+        </div>
+      </div>
+
+      <div class="card" id="digest-markdown-card">
+        <div id="digest-markdown-box" class="digest-md muted" data-i18n="digest_empty">Brak wygenerowanego digestu. Kliknij „Generuj / Odśwież teraz” lub „Poranna Pigułka”.</div>
+      </div>
+
+      <div class="card hidden" id="digest-clusters-card">
+        <div class="card-header">
+          <h3 class="card-title" data-i18n="digest_clusters_title">Powtarzające się tematy w tym okresie (Klastry)</h3>
+        </div>
+        <div id="digest-clusters-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title" data-i18n="digest_videos_title">Materiały w podsumowaniu (szybka ocena i status)</h3>
+        </div>
+        <div id="digest-videos-list" class="video-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 1: INBOX -->
+    <section class="tab-panel active" id="tab-inbox">
+      <div class="card">
+        <div class="filters-bar">
+          <input class="input" id="filter-search" type="search" data-i18n-placeholder="inbox_search_ph" placeholder="Szukaj po tytule, kanale, streszczeniu lub znaczeniu..." style="flex:1; min-width: 220px;" />
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.84rem; cursor:pointer; white-space:nowrap;">
+            <input type="checkbox" id="filter-semantic" />
+            <span data-i18n="inbox_semantic">Semantyczne</span>
+            <span class="help-tip" data-i18n-tip="help_semantic_tip" data-tip="Wyszukiwanie hybrydowe (lokalny model bge-m3 + dopasowanie słów) znajduje filmy po znaczeniu.">?</span>
+          </label>
+
+          <select class="select" id="filter-status">
+            <option value="active" data-i18n="opt_status_active">Do przejrzenia (Nowe + Do obejrzenia)</option>
+            <option value="all" data-i18n="opt_status_all">Wszystkie statusy</option>
+            <option value="new" data-i18n="opt_status_new">Tylko nowe</option>
+            <option value="to_watch" data-i18n="opt_status_to_watch">Do obejrzenia</option>
+            <option value="watched" data-i18n="opt_status_watched">Obejrzane</option>
+            <option value="watched_unrated" data-i18n="opt_status_watched_unrated">Obejrzane na YT — bez oceny (do kciuka)</option>
+            <option value="summary_read" data-i18n="opt_status_summary_read">Wystarczył skrót</option>
+            <option value="skipped" data-i18n="opt_status_skipped">Pominięte</option>
+          </select>
+
+          <select class="select" id="filter-folder">
+            <option value="all" data-i18n="opt_all_folders">Wszystkie foldery</option>
+          </select>
+
+          <select class="select" id="filter-sort">
+            <option value="newest" data-i18n="opt_sort_newest">Najnowsze</option>
+            <option value="priority_desc" data-i18n="opt_sort_priority">⭐ Najpierw Pilne (VIP)</option>
+            <option value="fit_desc" data-i18n="opt_sort_fit">Najwyższe dopasowanie (Fit)</option>
+            <option value="density_desc" data-i18n="opt_sort_density">Najwyższa gęstość treści</option>
+            <option value="oldest" data-i18n="opt_sort_oldest">Najstarsze</option>
+          </select>
+
+          <button class="btn btn-sm" id="btn-toggle-more-filters" type="button" data-i18n="inbox_more_filters">Więcej filtrów</button>
+        </div>
+
+        <div class="time-budget-bar" id="inbox-time-budget" style="margin-top:10px;">
+          <span class="muted" style="font-size:0.82rem;" data-i18n="time_budget_label">Ile mam czasu:</span>
+          <button class="chip-pill active" data-inbox-budget="all" data-i18n="time_all">Wszystkie</button>
+          <button class="chip-pill" data-inbox-budget="le5" data-i18n="time_5">≤ 5 min</button>
+          <button class="chip-pill" data-inbox-budget="le15" data-i18n="time_15">≤ 15 min</button>
+          <button class="chip-pill" data-inbox-budget="le30" data-i18n="time_30">≤ 30 min</button>
+          <button class="chip-pill" data-inbox-budget="le60" data-i18n="time_60">≤ 60 min</button>
+          <span class="help-tip" data-i18n-tip="help_fit_tip" data-tip="Fit (1–10) = dopasowanie do gustu. Gęstość (1–10) = konkretna wiedza vs lanie wody.">?</span>
+        </div>
+
+        <div class="series-bar hidden" id="inbox-series-bar"></div>
+
+        <div class="filter-drawer hidden" id="inbox-more-filters">
+          <select class="select" id="filter-verdict">
+            <option value="all" data-i18n="opt_verdict_all">Wszystkie werdykty</option>
+            <option value="watch" data-i18n="opt_verdict_watch">Obejrzyj</option>
+            <option value="summary_enough" data-i18n="opt_verdict_summary">Wystarczy skrót</option>
+            <option value="skip" data-i18n="opt_verdict_skip">Pomiń</option>
+            <option value="unanalyzed" data-i18n="opt_verdict_unanalyzed">Bez analizy AI</option>
+          </select>
+
+          <select class="select" id="filter-tier">
+            <option value="core" selected data-i18n="opt_tier_core_default">Subskrypcje (Core — domyślne)</option>
+            <option value="priority" data-i18n="opt_tier_priority">⭐ Tylko Pilne (VIP)</option>
+            <option value="all" data-i18n="opt_tier_all">Wszystkie kanały</option>
+            <option value="watchlist" data-i18n="opt_tier_watchlist">Watchlist (Na próbie)</option>
+            <option value="adhoc" data-i18n="opt_tier_adhoc">Spoza subów</option>
+            <option value="muted" data-i18n="opt_tier_muted">Pominięte (Wyciszone)</option>
+          </select>
+
+          <select class="select" id="filter-format">
+            <option value="all" data-i18n="opt_fmt_all">Wszystkie formaty</option>
+            <option value="not_live" data-i18n="opt_fmt_not_live">Bez LIVE / streamów</option>
+            <option value="live" data-i18n="opt_fmt_live">Tylko LIVE</option>
+            <option value="podcast" data-i18n="opt_fmt_podcast">Podcasty / rozmowy</option>
+            <option value="vod" data-i18n="opt_fmt_vod">Standardowe VOD</option>
+          </select>
+
+          <select class="select" id="filter-source">
+            <option value="all" data-i18n="opt_src_all">Wszystkie źródła</option>
+            <option value="rss" data-i18n="opt_src_rss">Tylko subskrypcje (RSS)</option>
+            <option value="collab" data-i18n="opt_src_collab">Tylko Collab / Gościnne</option>
+          </select>
+
+          <select class="select" id="filter-priority">
+            <option value="all" data-i18n="opt_prio_all">Wszystkie etykiety</option>
+            <option value="key" data-i18n="opt_prio_key">⭐ Kluczowe</option>
+            <option value="for_fun" data-i18n="opt_prio_fun">🎮 For fun</option>
+            <option value="when_time" data-i18n="opt_prio_time">⏱️ Jak czas</option>
+            <option value="later" data-i18n="opt_prio_later">📌 Na później</option>
+          </select>
+
+          <select class="select" id="filter-duration">
+            <option value="all" data-i18n="opt_dur_all">Dowolny czas</option>
+            <option value="le5" data-i18n="time_5">≤ 5 min</option>
+            <option value="le15" data-i18n="time_15">≤ 15 min</option>
+            <option value="le30" data-i18n="time_30">≤ 30 min</option>
+            <option value="le60" data-i18n="time_60">≤ 60 min</option>
+            <option value="gt60" data-i18n="opt_dur_gt60">&gt; 60 min</option>
+          </select>
+
+          <select class="select" id="filter-rating">
+            <option value="all" data-i18n="opt_rate_all">Wszystkie oceny</option>
+            <option value="high" data-i18n="opt_rate_high">4–5 ★ (Top)</option>
+            <option value="5">5 ★</option>
+            <option value="4">4 ★</option>
+            <option value="3">3 ★</option>
+            <option value="low" data-i18n="opt_rate_low">1–2 ★</option>
+            <option value="unrated" data-i18n="opt_rate_unrated">Bez oceny</option>
+          </select>
+
+          <input class="input" id="filter-tag" type="text" data-i18n-placeholder="opt_tag_ph" placeholder="Tag (np. ai)" style="width: 130px;" />
+        </div>
+
+        <div class="filters-bar" style="margin-top: 12px; justify-content: space-between;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.86rem; cursor:pointer;">
+              <input type="checkbox" id="inbox-select-all" /> <span data-i18n="inbox_select_all">Zaznacz widoczne</span>
+            </label>
+            <button class="btn btn-sm btn-primary" id="btn-batch-analyze" data-i18n="inbox_batch_analyze">Analizuj zaznaczone / nowe (paczką)</button>
+            <button class="btn btn-sm" id="btn-copy-notebooklm" data-i18n="inbox_copy_nlm">Kopiuj zaznaczone linki do NotebookLM</button>
+            <button class="btn btn-sm" id="btn-copy-top5-notebooklm" data-i18n="inbox_copy_top5">Kopiuj Top 5 (NotebookLM)</button>
+          </div>
+          <span class="muted" id="inbox-count-label">0 filmów</span>
+        </div>
+
+        <div class="shortcuts-hint">
+          Skróty: <span class="kbd">j</span>/<span class="kbd">k</span> nawigacja •
+          <span class="kbd">o</span> otwórz na YT •
+          <span class="kbd">w</span> obejrzane •
+          <span class="kbd">s</span> skrót •
+          <span class="kbd">x</span> pomiń •
+          <span class="kbd">1</span>–<span class="kbd">5</span> ocena 1–5 ★ •
+          <span class="kbd">a</span> analizuj AI •
+          <span class="kbd">?</span> pomoc
+        </div>
+
+        <div id="batch-progress-box" class="hidden" style="margin-top:10px;">
+          <div style="display:flex; justify-content:space-between; font-size:0.85rem;">
+            <span id="batch-progress-text">Analizowanie...</span>
+            <span id="batch-progress-pct">0%</span>
+          </div>
+          <div class="progress-bar-wrap"><div class="progress-bar-fill" id="batch-progress-fill"></div></div>
+        </div>
+      </div>
+
+      <div id="inbox-list" class="video-list"></div>
+    </section>
+
+    <!-- TAB 1A: DO SPRAWDZENIA (SPOZA SUBÓW & NA PRÓBIE) -->
+    <section class="tab-panel" id="tab-explore">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="explore_title">Do sprawdzenia (Spoza subskrypcji &amp; Kanały na próbie)</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="explore_subtitle">Osobna kolejka materiałów spoza Twoich stałych subskrypcji, Watch Later oraz kanałów na próbie — nie zaśmieca Inboxa.</div>
+          </div>
+          <span class="muted" id="explore-count-label">0 filmów</span>
+        </div>
+        <div class="filters-bar">
+          <input class="input" id="explore-search" type="search" data-i18n-placeholder="explore_search_ph" placeholder="Szukaj w kolejce do sprawdzenia..." style="flex:1; min-width:210px;" />
+          <select class="select" id="explore-status">
+            <option value="active" data-i18n="explore_status_active">Do obejrzenia + Nowe</option>
+            <option value="to_watch" data-i18n="explore_status_wl">Tylko Do obejrzenia (Watch Later)</option>
+            <option value="new" data-i18n="opt_status_new">Tylko nowe</option>
+            <option value="watched" data-i18n="opt_status_watched">Obejrzane</option>
+            <option value="all" data-i18n="opt_status_all">Wszystkie statusy</option>
+          </select>
+          <select class="select" id="explore-tier">
+            <option value="explore" selected data-i18n="explore_tier_all">Spoza subów + Na próbie</option>
+            <option value="watchlist" data-i18n="explore_tier_wl">Tylko kanały na próbie</option>
+            <option value="adhoc" data-i18n="explore_tier_adhoc">Tylko spoza subów</option>
+          </select>
+          <select class="select" id="explore-format">
+            <option value="all" data-i18n="opt_fmt_all">Wszystkie formaty</option>
+            <option value="not_live" data-i18n="opt_fmt_not_live">Bez LIVE / streamów</option>
+            <option value="live" data-i18n="opt_fmt_live">Tylko LIVE</option>
+            <option value="podcast" data-i18n="opt_fmt_podcast">Podcasty / rozmowy</option>
+          </select>
+          <select class="select" id="explore-sort">
+            <option value="newest" data-i18n="opt_sort_newest">Najnowsze</option>
+            <option value="fit_desc" data-i18n="opt_sort_fit">Najwyższe dopasowanie (Fit)</option>
+            <option value="oldest" data-i18n="opt_sort_oldest">Najstarsze</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="explore-videos-list" class="video-list" style="margin-bottom:16px;"></div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="explore_sug_title">✨ Sugerowane kanały do wypróbowania (z Twoich ocen i odkryć)</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="explore_sug_sub">Kanały spoza Core, które często oceniasz wysoko lub które pasują do Twojego gustu — dodaj do ⭐ VIP, Core lub Na próbę.</div>
+          </div>
+          <button class="btn btn-sm" id="btn-explore-refresh-sug" type="button" data-i18n="explore_refresh_sug">Odśwież sugestie</button>
+        </div>
+        <div id="explore-suggested-channels"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="explore_trial_title">Kanały na próbie (Trial Watchlist)</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="explore_trial_sub">Kanały testowane przed przeniesieniem do Core. Po 2 ocenach 4–5★ system zasugeruje awans.</div>
+          </div>
+        </div>
+        <div id="explore-trial-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">
+              <span data-i18n="outside_title">Popularne i dopasowane spoza subskrypcji</span>
+              <span class="help-tip" data-i18n-tip="help_antislop_tip" data-tip="Automatycznie odrzuca dramy, afery, clickbait ALL-CAPS, nadmiar wykrzykników i kanały z Twoich subskrypcji.">?</span>
+            </h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="outside_sub">Szuka wartościowych materiałów spoza Twoich kanałów wg Profilu Gustu i popularności — z filtrem anty-slop i pamięcią odrzuconych.</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select class="select" id="outside-topic-select" style="max-width:210px;">
+              <option value="">Profil Gustu / własne</option>
+            </select>
+            <select class="select" id="outside-time-filter">
+              <option value="month" data-i18n="outside_period_month">Ostatni miesiąc</option>
+              <option value="week" data-i18n="outside_period_week">Ostatni tydzień</option>
+              <option value="year" data-i18n="outside_period_year">Ostatni rok</option>
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.83rem; cursor:pointer;">
+              <input type="checkbox" id="outside-antislop" checked />
+              <span data-i18n="outside_antislop">Anty-slop / Zero dram</span>
+            </label>
+            <button class="btn" id="btn-discover-outside-rotate" data-i18n="outside_rotate_btn">🎲 Losuj świeżą paczkę</button>
+            <button class="btn btn-primary" id="btn-discover-outside" data-i18n="outside_btn">Odkryj spoza subów</button>
+          </div>
+        </div>
+        <input class="input" id="outside-interests-input" style="width:100%; margin-bottom:10px;" data-i18n-placeholder="outside_ph" placeholder="Krótkie tematy 2–4 słowa po przecinku (puste = z wybranego tematu, Smart Kolekcji lub Profilu Gustu)..." />
+        <div id="outside-discover-meta" class="muted" style="font-size:0.82rem; margin-bottom:8px;"></div>
+        <div id="outside-discover-results" class="outside-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 1B: FOLDERS & COLLECTIONS -->
+    <section class="tab-panel" id="tab-folders">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="folders_title">Foldery tematyczne (Kolekcje kanałów)</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="folders_subtitle">Karty pokazują miniatury filmów oraz powiązania z tematami, klastrami i Radarami Collabów.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input class="input" id="folder-custom-name" data-i18n-placeholder="folders_new_ph" placeholder="Nazwa własnego folderu (opcjonalnie)..." style="width:210px;" />
+            <button class="btn btn-sm" id="btn-create-custom-folder" type="button" data-i18n="folders_add_btn">+ Dodaj folder</button>
+            <button class="btn btn-sm" id="btn-auto-folders" data-i18n="folders_auto_btn">Auto-przypisz foldery (21 kategorii)</button>
+            <button class="btn btn-sm" id="btn-auto-folders-recalc" type="button" data-i18n="folders_recalc_btn" title="Przelicza przypisanie wszystkich kanałów i filmów z kombajnów do 21 szczegółowych kategorii">🔄 Przelicz wszystkie (21 kat.)</button>
+          </div>
+        </div>
+        <div id="folders-grid" class="folders-grid"></div>
+      </div>
+
+      <div class="card hidden" id="folder-detail-card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" id="folder-detail-title">Folder</h3>
+            <div class="muted" id="folder-detail-subtitle" style="font-size:0.84rem;"></div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select class="select" id="folder-video-status">
+              <option value="active">Do przejrzenia (Nowe + Do obejrzenia)</option>
+              <option value="all">Wszystkie statusy</option>
+              <option value="watched">Obejrzane</option>
+            </select>
+            <button class="btn btn-sm" id="btn-folder-copy-top5" data-i18n="folders_copy_top5">Kopiuj Top 5 do NotebookLM</button>
+            <button class="btn btn-sm" id="btn-folder-open-inbox" data-i18n="folders_open_inbox">Pokaż w Inboxie ↗</button>
+          </div>
+        </div>
+        <div id="folder-videos-grid" class="collection-screen-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TOPICS -->
+    <section class="tab-panel" id="tab-topics">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="topics_smart_title">Wybierz tematy, które lubisz (Smart Kolekcje)</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="topics_smart_sub">Kliknij temat poniżej — utworzy kolekcję i automatycznie podepnie pasujące filmy z Twoich subskrypcji.</div>
+          </div>
+          <button class="btn btn-sm btn-primary" id="btn-auto-sync-topics" data-i18n="topics_sync_all">Zsynchronizuj wszystkie kolekcje</button>
+        </div>
+        <div id="topic-suggestions-grid" class="preset-chips-grid"></div>
+      </div>
+
+      <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div class="muted" style="font-size:0.86rem;" data-i18n="topics_explore_hint">
+          Szukasz nowych filmów spoza subskrypcji lub kanałów na próbie? Przejdź do zakładki Do sprawdzenia.
+        </div>
+        <button class="btn btn-sm" id="btn-jump-to-explore" type="button" data-i18n="topics_open_explore">Otwórz Do sprawdzenia ↗</button>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="clusters_title">Wykryte podobne filmy i powtarzające się tematy (Klastry 14 dni)</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="clusters_sub">Automatycznie grupuje materiały z ≥2 różnych kanałów o podobnym tytule lub tagach AI.</div>
+          </div>
+          <button class="btn btn-sm" id="btn-refresh-clusters" data-i18n="clusters_refresh">Odśwież klastry</button>
+        </div>
+        <div id="clusters-container"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="topic_new_title">Nowy temat / Smart Kolekcja</h3>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <input class="input" id="topic-new-name" placeholder="Nazwa tematu (np. Lokalne LLM)" />
+            <input class="input" id="topic-new-keywords" placeholder="Słowa kluczowe po przecinku (np. local llm benchmark ollama)" />
+            <textarea class="textarea" id="topic-new-desc" rows="2" placeholder="Krótki opis czego szukasz..."></textarea>
+            <button class="btn btn-primary" id="btn-create-topic" data-i18n="topic_create_btn">Utwórz i dopasuj filmy</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="topics_yours_title">Twoje tematy i Smart Kolekcje</h3>
+          </div>
+          <div id="topics-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+      </div>
+
+      <div id="topic-detail-card" class="card hidden">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" id="topic-detail-title">Temat</h3>
+            <div class="muted" id="topic-detail-keywords"></div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button class="btn btn-sm" id="btn-topic-auto-attach">Dopnij pasujące z bazy</button>
+            <button class="btn btn-sm" id="btn-topic-copy-links">Kopiuj linki tematu do NotebookLM</button>
+            <button class="btn btn-sm btn-primary" id="btn-topic-compare">Porównaj filmy w temacie</button>
+            <button class="btn btn-sm btn-danger" id="btn-topic-delete">Usuń temat</button>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top:12px;">
+          <div>
+            <div class="section-label">Wklej linki YT do tego tematu (także spoza subów, 1 na linię)</div>
+            <textarea class="textarea" id="topic-add-urls" rows="3" placeholder="https://www.youtube.com/watch?v=...&#10;https://youtu.be/..."></textarea>
+            <button class="btn btn-sm btn-primary" id="btn-topic-add-urls" style="margin-top:8px;">Dodaj linki i pobierz dane</button>
+          </div>
+          <div>
+            <div class="section-label">Odkryj podobne filmy z innych kanałów (bez zaśmiecania subskrypcji)</div>
+            <div style="display:flex; gap:8px;">
+              <input class="input" id="topic-discover-query" style="flex:1;" placeholder="Hasło do wyszukania na YT..." />
+              <button class="btn btn-sm" id="btn-topic-discover">Szukaj na YT</button>
+            </div>
+            <div id="topic-discover-results" style="margin-top:10px; max-height:240px; overflow-y:auto;"></div>
+          </div>
+        </div>
+
+        <div id="topic-comparison-box" class="card hidden" style="margin-top:14px; background:var(--surface-2);"></div>
+
+        <div class="section-label" style="margin-top:16px;">Filmy w tym temacie</div>
+        <div id="topic-videos-list" class="video-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: COLLAB RADAR -->
+    <section class="tab-panel" id="tab-collabs">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="collabs_title">Radar Collabów i Występów Gościnnych</h3>
+            <div class="muted" data-i18n="collabs_sub">Szuka natywnych kolaboracji YouTube oraz wywiadów, podcastów i występów Twoich autorów na obcych kanałach.</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select class="select" id="collab-time-filter">
+              <option value="month" data-i18n="outside_period_month">Ostatni miesiąc</option>
+              <option value="week" data-i18n="outside_period_week">Ostatni tydzień</option>
+              <option value="year" data-i18n="outside_period_year">Ostatni rok</option>
+            </select>
+            <button class="btn btn-primary" id="btn-scan-collabs" data-i18n="collabs_scan_btn">Skanuj występy gościnne</button>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
+          <select class="select" id="collab-channel-select" style="min-width:260px;"></select>
+          <input class="input" id="collab-custom-query" placeholder="Aliasy / nazwiska po przecinku (np. Guest Name)" style="min-width:280px;" />
+          <button class="btn btn-sm" id="btn-enable-collab" data-i18n="collabs_add_btn">Dodaj do Radaru</button>
+        </div>
+
+        <div id="collab-tracked-list" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;"></div>
+        <div class="muted" id="collab-last-scan" style="font-size:0.82rem; margin-top:8px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title" data-i18n="collabs_findings_title">Znalezione występy gościnne</h3>
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.84rem; cursor:pointer;">
+            <input type="checkbox" id="collab-show-done" />
+            <span data-i18n="collabs_show_done">Pokaż też obejrzane i ocenione</span>
+          </label>
+        </div>
+        <div id="collab-findings-list" class="video-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CHANNELS & REPUTATION -->
+    <section class="tab-panel" id="tab-channels">
+      <div class="grid-2">
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:10px;" data-i18n="takeout_title">Import z Google Takeout (.zip, .csv, historia .json/.html)</h3>
+          <div class="muted" style="margin-bottom:10px; font-size:0.86rem;">
+            Wgraj cały plik <code>.zip</code> z Google Takeout (albo osobno <code>subscriptions.csv</code> lub <code>watch-history.json</code>). Subskrypcje trafią jako <strong>Core</strong>, a obejrzane filmy odznaczą się w bazie.
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input type="file" id="takeout-file" accept=".zip,.csv,.json,.html,.htm" class="input" />
+            <button class="btn btn-primary" id="btn-upload-takeout" data-i18n="takeout_btn">Importuj Takeout</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:10px;" data-i18n="ch_add_title">Dodaj kanał ręcznie</h3>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <input class="input" id="channel-add-url" placeholder="URL kanału, @handle albo ID UC..." style="flex:1; min-width:200px;" />
+            <select class="select" id="channel-add-tier">
+              <option value="core">Subskrypcja (Core)</option>
+              <option value="watchlist">Watchlist (Radar)</option>
+              <option value="adhoc">Spoza subów</option>
+              <option value="muted">Pominięty (Wyciszony)</option>
+            </select>
+            <button class="btn btn-primary" id="btn-add-channel" data-i18n="ch_add_btn">Dodaj</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:8px;" data-i18n="ch_bulk_title">Awaryjny import kanałów (z youtube.com/feed/channels lub lista linków)</h3>
+        <div class="muted" style="margin-bottom:10px; font-size:0.86rem;">
+          Wklej linki kanałów, uchwyty <code>@handle</code>, ID <code>UC...</code> albo nawet całe źródło strony <code>youtube.com/feed/channels</code> (Ctrl+U → Ctrl+A → Ctrl+C).
+        </div>
+        <textarea class="textarea" id="channels-bulk-input" rows="3" placeholder="https://www.youtube.com/@Fireship&#10;https://www.youtube.com/channel/UC...&#10;lub wklej HTML z youtube.com/feed/channels"></textarea>
+        <div style="display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap;">
+          <select class="select" id="channels-bulk-tier">
+            <option value="core">Subskrypcje (Core)</option>
+            <option value="watchlist">Watchlist (Radar)</option>
+          </select>
+          <button class="btn btn-primary" id="btn-import-bulk-channels" data-i18n="ch_bulk_btn">Importuj listę kanałów</button>
+        </div>
+      </div>
+
+      <div class="card" id="channel-suggestions-card">
+        <div class="card-header">
+          <h3 class="card-title" data-i18n="ch_sug_title">Sugestie systemu na bazie Twoich ocen</h3>
+        </div>
+        <div id="channel-suggestions-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="channels_discover_title">Polecane nowe kanały do odkrycia (spoza subskrypcji)</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="channels_discover_sub">Wyszukuje autorów pasujących do Twoich Smart Tematów, Profilu Gustu i ocen 4–5★ (z filtrem anty-slop).</div>
+          </div>
+          <button class="btn btn-primary" id="btn-discover-channels" data-i18n="channels_discover_btn">🔍 Odkryj polecane nowe kanały</button>
+        </div>
+        <input class="input" id="discover-channels-interests" style="width:100%; margin-bottom:10px;" data-i18n-placeholder="channels_discover_ph" placeholder="Opcjonalnie wpisz tematy/nisze (puste = z Twoich Smart Tematów i Profilu Gustu)..." />
+        <div id="discover-channels-meta" class="muted" style="font-size:0.82rem; margin-bottom:8px;"></div>
+        <div id="suggested-new-channels-grid" class="outside-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" data-i18n="channels_hygiene_title">Higiena subskrypcji i rekomendacje kanałów</h3>
+            <div class="muted" style="font-size:0.84rem;" data-i18n="channels_hygiene_sub">Wykrywa kanały mało oglądane („na tył listy”), obiecujące kanały spoza subów oraz nowości do sprawdzenia.</div>
+          </div>
+          <button class="btn btn-sm" id="btn-refresh-hygiene" data-i18n="channels_hygiene_refresh">Odśwież analizę</button>
+        </div>
+        <div class="hygiene-grid">
+          <div class="hygiene-box">
+            <div class="section-label" style="margin-top:0;" data-i18n="hygiene_low_title">📉 Mało oglądane („na tył listy”)</div>
+            <div id="hygiene-low-list"></div>
+          </div>
+          <div class="hygiene-box">
+            <div class="section-label" style="margin-top:0;" data-i18n="hygiene_rising_title">🚀 Obiecujące spoza subów</div>
+            <div id="hygiene-rising-list"></div>
+          </div>
+          <div class="hygiene-box">
+            <div class="section-label" style="margin-top:0;" data-i18n="hygiene_new_title">✨ Nowe do sprawdzenia</div>
+            <div id="hygiene-new-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title" data-i18n="channels_list_title">Lista kanałów i reputacja</h3>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button class="btn btn-sm" id="btn-backfill-mega" type="button" data-i18n="channels_detect_mega">🏭 Wykryj kombajny i serie</button>
+            <button class="btn btn-sm" id="btn-channels-auto-folders" data-i18n="channels_auto_folders">Auto-przypisz foldery</button>
+            <select class="select" id="channels-verdict-filter">
+              <option value="all">Wszystkie werdykty</option>
+              <option value="weak_rating">⚠️ Słabo (&lt; 3.6★)</option>
+              <option value="time_waster">⚠️ Tracisz czas (pomijane / przewijane)</option>
+              <option value="mega_channel">🏭 Kombajny</option>
+              <option value="dormant">💤 Cisza (&gt; 45 dni)</option>
+              <option value="top_value">🔥 Wysoki zwrot</option>
+            </select>
+            <select class="select" id="channels-tier-filter">
+              <option value="all">Wszystkie poziomy</option>
+              <option value="core">Tylko Core (Subskrypcje)</option>
+              <option value="watchlist">Tylko Watchlist</option>
+              <option value="adhoc">Tylko Spoza subów</option>
+              <option value="muted">Tylko Pominięte (Wyciszone)</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="th_channel">Kanał</th>
+                <th data-i18n="th_tier">Poziom</th>
+                <th data-i18n="th_folder">Folder</th>
+                <th>7d / 30d</th>
+                <th data-i18n="th_last_video">Ostatni film</th>
+                <th data-i18n="th_rules_series">Reguły / Serie</th>
+                <th data-i18n="th_vip_mega">⭐ Pilny / 🏭 Kombajn</th>
+                <th data-i18n="th_ratings">Oceny (śr. 1–5)</th>
+                <th data-i18n="th_verdict">Werdykt</th>
+                <th data-i18n="th_actions">Akcje</th>
+              </tr>
+            </thead>
+            <tbody id="channels-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SETTINGS & TASTE PROFILE -->
+    <section class="tab-panel" id="tab-settings">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="settings_taste_title">Twój Profil Gustu (uczy się z ocen)</h3>
+            <button class="btn btn-sm" id="btn-refresh-taste" data-i18n="settings_taste_btn">Zaktualizuj na podstawie moich ocen</button>
+          </div>
+          <p class="muted" style="font-size:0.86rem; margin-top:0;" data-i18n="settings_taste_sub">
+            Ten opis trafia do promptu AI przy analizie każdego filmu (razem z 5 najbardziej podobnymi ocenionymi wcześniej filmami).
+          </p>
+          <div id="taste-ratings-hint" class="muted" style="font-size:0.84rem; margin-bottom:8px;"></div>
+          <textarea class="textarea" id="setting-taste-profile" rows="14"></textarea>
+          <label style="display:block; margin-top:12px;">
+            <div class="section-label" data-i18n="settings_discovery_label">Czego chcesz szukać spoza subskrypcji (Tematy do odkrywania — po przecinku)</div>
+            <textarea class="textarea" id="setting-discovery-interests" rows="3" placeholder="np. długowieczność badania kliniczne, analiza rynku bitcoin makro, lokalne modele AI"></textarea>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="settings_ai_title">Silnik AI i Konfiguracja</h3>
+            <button class="btn btn-sm" id="btn-test-llm" data-i18n="settings_test_btn">Testuj połączenie</button>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:11px;">
+            <label>
+              <div class="section-label" style="margin-top:0;" data-i18n="settings_provider_label">Aktywny tryb AI</div>
+              <select class="select" id="setting-llm-provider" style="width:100%;">
+                <option value="ollama">Ollama lokalnie (0 zł — pełna prywatność)</option>
+                <option value="gemini">Gemini API (Google AI Studio — darmowy tier / klucz API)</option>
+                <option value="manual">Tryb ręczny bez AI (kopiuj prompt do Gemini Pro / NotebookLM)</option>
+              </select>
+            </label>
+
+            <div id="ollama-fields" style="display:flex; flex-direction:column; gap:9px;">
+              <label>
+                <div class="section-label" data-i18n="settings_ollama_url">Adres Ollama</div>
+                <input class="input" id="setting-ollama-url" style="width:100%;" />
+              </label>
+              <label>
+                <div class="section-label" data-i18n="settings_ollama_model">Model Ollama (zalecane: gemma4:12b, qwen3.5:9b)</div>
+                <div style="display:flex; gap:8px;">
+                  <input class="input" id="setting-ollama-model" style="flex:1;" placeholder="gemma4:12b" />
+                  <select class="select hidden" id="ollama-detected-models" style="max-width:190px;">
+                    <option value="">Wykryte modele...</option>
+                  </select>
+                </div>
+              </label>
+              <details class="advanced-details">
+                <summary data-i18n="settings_ollama_adv">Zaawansowane parametry Ollama (kontekst, temperatura, thinking)</summary>
+                <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+                  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+                    <label>
+                      <div class="section-label" style="margin-top:0;">Kontekst (num_ctx)</div>
+                      <select class="select" id="setting-ollama-num-ctx" style="width:100%;">
+                        <option value="16384">16384 (szybki)</option>
+                        <option value="32768">32768 (zalecany)</option>
+                        <option value="65536">65536 (długi kontekst — qwen3.5:9b)</option>
+                      </select>
+                    </label>
+                    <label>
+                      <div class="section-label" style="margin-top:0;">Temperatura (0.0–1.0)</div>
+                      <input class="input" id="setting-ollama-temp" type="number" step="0.05" min="0" max="1" style="width:100%;" />
+                    </label>
+                  </div>
+                  <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.86rem;">
+                    <input type="checkbox" id="setting-ollama-think" />
+                    Włącz tryb thinking (wolniejszy; odznaczone = stabilny JSON Schema)
+                  </label>
+                </div>
+              </details>
+            </div>
+
+            <div style="border-top:1px solid var(--border); padding-top:10px; display:flex; flex-direction:column; gap:8px;">
+              <label>
+                <div class="section-label" style="margin-top:0;">Tryb hybrydowy — synteza przekrojowa (Tematy i Profil Gustu)</div>
+                <select class="select" id="setting-synthesis-provider" style="width:100%;">
+                  <option value="same">Taki sam jak aktywny tryb AI powyżej</option>
+                  <option value="ollama">Ollama lokalnie (0 zł)</option>
+                  <option value="gemini">Gemini API (chmura do syntez przekrojowych)</option>
+                  <option value="manual">Tryb ręczny (kopiuj prompt do Gemini Pro / NotebookLM)</option>
+                </select>
+              </label>
+              <label id="synthesis-ollama-model-wrap">
+                <div class="section-label">Opcjonalny model Ollama dla syntez (puste = główny model)</div>
+                <input class="input" id="setting-synthesis-ollama-model" style="width:100%;" placeholder="np. gemma4:12b" />
+              </label>
+            </div>
+
+            <div style="border-top:1px solid var(--border); padding-top:10px; display:flex; flex-direction:column; gap:8px;">
+              <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.88rem;">
+                <input type="checkbox" id="setting-semantic-search" />
+                <span data-i18n="settings_semantic_enable">Włącz wyszukiwanie semantyczne i klastrowanie (embeddingi lokalne)</span>
+              </label>
+              <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
+                <label style="flex:1; min-width:160px;">
+                  <div class="section-label" data-i18n="settings_embed_model">Model embeddingów Ollama</div>
+                  <input class="input" id="setting-ollama-embed-model" style="width:100%;" placeholder="bge-m3" />
+                </label>
+                <button class="btn btn-sm" id="btn-reindex-embeddings" type="button" data-i18n="settings_reindex_btn">Indeksuj archiwum (bge-m3)</button>
+              </div>
+              <div class="muted" id="embeddings-status-text" style="font-size:0.83rem;">Indeks semantyczny: sprawdzanie...</div>
+            </div>
+
+            <div id="gemini-fields">
+              <label>
+                <div class="section-label" data-i18n="settings_gemini_key">Klucz Gemini API (AI Studio)</div>
+                <input class="input" type="password" id="setting-gemini-key" style="width:100%;" placeholder="AIza..." />
+              </label>
+              <label>
+                <div class="section-label" data-i18n="settings_gemini_model">Model Gemini</div>
+                <input class="input" id="setting-gemini-model" style="width:100%;" placeholder="gemini-2.5-flash" />
+              </label>
+            </div>
+
+            <label>
+              <div class="section-label" data-i18n="settings_yt_key">Opcjonalny klucz YouTube Data API v3 (bez niego komentarze pobiera yt-dlp)</div>
+              <input class="input" type="password" id="setting-yt-key" style="width:100%;" placeholder="Opcjonalnie..." />
+            </label>
+
+            <label>
+              <div class="section-label" data-i18n="settings_rss_days">Ile dni wstecz pobierać RSS subskrypcji</div>
+              <input class="input" type="number" min="1" max="60" id="setting-rss-days" style="width:120px;" />
+            </label>
+
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.9rem;">
+              <input type="checkbox" id="setting-auto-sync" />
+              <span data-i18n="settings_auto_sync">Automatycznie odświeżaj subskrypcje (RSS) przy uruchomieniu aplikacji</span>
+            </label>
+
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.9rem;">
+              <input type="checkbox" id="setting-auto-collab" />
+              <span data-i18n="settings_auto_collab">Automatycznie skanuj Radar Collabów (maks. raz na 24h)</span>
+            </label>
+
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.9rem;">
+              <input type="checkbox" id="setting-auto-daily-digest" />
+              <span data-i18n="settings_auto_digest">Automatycznie generuj Codzienny Digest (raz dziennie przy starcie)</span>
+            </label>
+
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.9rem;">
+              <input type="checkbox" id="setting-digest-include-watched" />
+              <span data-i18n="settings_digest_inc_watched">Uwzględniaj także obejrzane filmy w podsumowaniu Dnia / Tygodnia</span>
+            </label>
+
+            <label>
+              <div class="section-label" data-i18n="settings_digest_max">Ile nowych filmów AI ma analizować w dziennym Digeście (0–25)</div>
+              <input class="input" type="number" min="0" max="25" id="setting-digest-max-analyze" style="width:120px;" />
+            </label>
+
+            <label>
+              <div class="section-label" data-i18n="settings_ext_id_label">Bezpieczeństwo: ID wtyczki Chrome (opcjonalne przypięcie CORS z chrome://extensions)</div>
+              <input class="input" id="setting-allowed-ext-id" style="width:100%;" placeholder="32 małe litery a-z (puste = dowolna lokalna wtyczka)" />
+              <div class="muted" style="font-size:0.78rem; margin-top:4px;">Opcjonalna blokada: wpisz 32-znakowe ID z <code>chrome://extensions</code>, aby żadna inna wtyczka przeglądarki nie mogła wysyłać danych do YT Digest (przed publikacją na GitHub / przy pracy zdalnej).</div>
+            </label>
+
+            <div style="border-top:1px solid var(--border); padding-top:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button class="btn btn-sm" id="btn-prune-old" type="button" data-i18n="settings_prune_btn">Wyczyść nieocenione filmy starsze niż 30 dni (zostawia ocenione 1–5)</button>
+            </div>
+
+            <div id="llm-test-result" class="muted" style="font-size:0.86rem;"></div>
+            <button class="btn btn-primary" id="btn-save-settings" data-i18n="settings_save_btn">Zapisz ustawienia</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: ADD VIDEO URLS -->
+  <div class="modal-backdrop" id="modal-add-url">
+    <div class="modal" style="max-width:560px;">
+      <div class="modal-header">
+        <h3 style="margin:0;" data-i18n="modal_add_title">Dodaj filmy po linku YouTube (także spoza subskrypcji)</h3>
+        <button class="btn btn-sm" data-close-modal="modal-add-url" data-i18n="modal_close">Zamknij</button>
+      </div>
+      <p class="muted" style="font-size:0.86rem; margin-top:0;">
+        Wklej jeden lub kilka linków (po jednym w linii). Nieznane kanały zostaną zapisane jako <strong>Spoza subów</strong>, żeby nie zaśmiecać obserwowanych.
+      </p>
+      <textarea class="textarea" id="modal-urls-input" rows="5" placeholder="https://www.youtube.com/watch?v=...&#10;https://youtu.be/..."></textarea>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:10px;">
+        <select class="select" id="modal-urls-status">
+          <option value="new">Status: Nowe (do przejrzenia)</option>
+          <option value="watched">Status: Już obejrzane na YT</option>
+          <option value="to_watch">Status: Do obejrzenia</option>
+        </select>
+        <select class="select" id="modal-urls-rating">
+          <option value="">Ocena: Bez oceny</option>
+          <option value="5">Ocena: 5 ★ (Wybitne)</option>
+          <option value="4">Ocena: 4 ★ (Warto)</option>
+          <option value="3">Ocena: 3 ★ (Średnie)</option>
+          <option value="2">Ocena: 2 ★ (Słabe)</option>
+          <option value="1">Ocena: 1 ★ (Strata czasu)</option>
+        </select>
+      </div>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:8px;">
+        <select class="select" id="modal-urls-priority">
+          <option value="">Etykieta: Brak</option>
+          <option value="key">⭐ Kluczowe</option>
+          <option value="for_fun">🎮 For fun</option>
+          <option value="when_time">⏱️ Jak czas</option>
+          <option value="later">📌 Na później</option>
+        </select>
+        <input class="input" id="modal-urls-note" placeholder="Opcjonalna notatka..." />
+      </div>
+      <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
+        <select class="select" id="modal-urls-topic" style="flex:1;">
+          <option value="">Bez przypisywania do tematu</option>
+        </select>
+        <button class="btn btn-primary" id="btn-submit-add-urls" data-i18n="modal_add_submit">Dodaj i pobierz transkrypcję + komentarze</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: KEYBOARD SHORTCUTS -->
+  <div class="modal-backdrop" id="modal-shortcuts">
+    <div class="modal" style="max-width:520px;">
+      <div class="modal-header">
+        <h3 style="margin:0;" data-i18n="modal_shortcuts_title">Skróty klawiszowe (Inbox)</h3>
+        <button class="btn btn-sm" data-close-modal="modal-shortcuts" data-i18n="modal_close">Zamknij</button>
+      </div>
+      <table>
+        <tbody>
+          <tr><td><span class="kbd">j</span> / <span class="kbd">↓</span></td><td>Następny film na liście</td></tr>
+          <tr><td><span class="kbd">k</span> / <span class="kbd">↑</span></td><td>Poprzedni film na liście</td></tr>
+          <tr><td><span class="kbd">Enter</span></td><td>Otwórz szczegóły i streszczenie filmu</td></tr>
+          <tr><td><span class="kbd">o</span></td><td>Otwórz aktywny film na YouTube w nowej karcie</td></tr>
+          <tr><td><span class="kbd">w</span></td><td>Oznacz jako <strong>Obejrzane</strong></td></tr>
+          <tr><td><span class="kbd">s</span></td><td>Oznacz jako <strong>Wystarczył skrót</strong></td></tr>
+          <tr><td><span class="kbd">x</span></td><td>Oznacz jako <strong>Pominięte</strong></td></tr>
+          <tr><td><span class="kbd">1</span>–<span class="kbd">5</span></td><td>Ocena w skali 1/5 do 5/5 (ponowne wciśnięcie czyści)</td></tr>
+          <tr><td><span class="kbd">a</span></td><td>Uruchom analizę AI aktywnego filmu</td></tr>
+          <tr><td><span class="kbd">?</span> / <span class="kbd">Esc</span></td><td>Pokaż/ukryj skróty / zamknij okno</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- MODAL: CHANNEL FILTER RULES -->
+  <div class="modal-backdrop" id="modal-channel-rules">
+    <div class="modal" style="max-width:520px;">
+      <div class="modal-header">
+        <h3 style="margin:0;" id="rules-modal-title" data-i18n="modal_rules_title">Reguły filtrowania kanału</h3>
+        <button class="btn btn-sm" data-close-modal="modal-channel-rules" data-i18n="modal_close">Zamknij</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <label>
+          <div class="section-label">Wymagane słowa kluczowe w tytule (po przecinku, wystarczy 1 — np. SKRÓT)</div>
+          <input class="input" id="rules-include-kw" style="width:100%;" placeholder="np. SKRÓT, GOLE" />
+        </label>
+        <label>
+          <div class="section-label">Wykluczone słowa kluczowe (po przecinku — np. ZAPOWIEDŹ, LIVE)</div>
+          <input class="input" id="rules-exclude-kw" style="width:100%;" placeholder="np. STUDIO, ZAPOWIEDŹ" />
+        </label>
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.88rem;">
+          <input type="checkbox" id="rules-exclude-live" />
+          Wyklucz format LIVE / długie streamy na żywo z tego kanału
+        </label>
+        <div id="rules-detected-series-wrap" class="hidden">
+          <div class="section-label" style="margin-top:2px;">Wykryte serie na kanale (kliknij + aby wymagać, lub − aby wykluczyć):</div>
+          <div id="rules-detected-series-list" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;"></div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <label>
+            <div class="section-label">Min. długość (min)</div>
+            <input class="input" id="rules-min-min" type="number" min="0" max="1440" style="width:100%;" placeholder="np. 5" />
+          </label>
+          <label>
+            <div class="section-label">Maks. długość (min)</div>
+            <input class="input" id="rules-max-min" type="number" min="0" max="1440" style="width:100%;" placeholder="np. 15 lub 90" />
+          </label>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:space-between; flex-wrap:wrap; margin-top:6px;">
+          <button class="btn btn-sm btn-danger" id="btn-clear-channel-rules" type="button" data-i18n="modal_rules_clear">Wyczyść reguły</button>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-sm" id="btn-save-and-apply-rules" type="button" data-i18n="modal_rules_save_apply">Zapisz i zastosuj teraz</button>
+            <button class="btn btn-primary" id="btn-save-channel-rules" type="button" data-i18n="modal_rules_save">Zapisz reguły</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: VIDEO DETAIL -->
+  <div class="modal-backdrop" id="modal-video-detail">
+    <div class="modal" id="video-detail-content"></div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+  <script src="/static/i18n.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "YT Digest Sync",
+  "version": "1.0.6",
+  "description": "Automatycznie oznacza obejrzane filmy na YouTube, synchronizuje Historię/Polubione/Watch Later i dodaje oceny 1-5.",
+  "permissions": [],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "YT Digest Sync"
+  }
+}
