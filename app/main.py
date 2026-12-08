@@ -189,10 +189,10 @@ async def _run_rss_sync(days_lookback: int | None = None) -> dict[str, Any]:
         try:
             with db.get_connection() as conn:
                 settings = db.get_settings(conn)
-                core_channels = db.list_channels(conn, tier="core")
+                rss_channels = db.list_channels(conn, tier="core") + db.list_channels(conn, tier="watchlist")
 
             lookback = days_lookback or int(settings.get("rss_days_lookback") or 14)
-            channel_map = {c["id"]: c for c in core_channels}
+            channel_map = {c["id"]: c for c in rss_channels}
             channel_ids = list(channel_map.keys())
             sync_result = await youtube_service.sync_core_rss_feeds(channel_ids, days_lookback=lookback)
 
@@ -605,10 +605,10 @@ async def _startup_daily_pipeline() -> None:
     """Run RSS sync, daily Collab Radar, and once-per-day Digest sequentially on first startup."""
     with db.get_connection() as conn:
         settings = db.get_settings(conn)
-        core_channels = db.list_channels(conn, tier="core")
         all_channels = db.list_channels(conn)
+    rss_channels = [c for c in all_channels if c.get("tier") in ("core", "watchlist")]
 
-    if settings.get("auto_sync_on_startup", "1") == "1" and len(core_channels) > 0:
+    if settings.get("auto_sync_on_startup", "1") == "1" and len(rss_channels) > 0:
         with suppress(Exception):
             await _run_rss_sync()
 

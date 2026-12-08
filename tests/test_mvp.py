@@ -2271,3 +2271,63 @@ def test_english_ai_prompts_and_digest_language():
     assert prof == "Likes deep dives"
     assert disc == "local llm, macro bitcoin"
 
+
+def test_rss_sync_includes_watchlist_channels_into_explore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    temp_db = tmp_path / "test_watchlist_rss.db"
+    monkeypatch.setenv("YT_DIGEST_DB_PATH", str(temp_db))
+    monkeypatch.setenv("YT_DIGEST_DISABLE_STARTUP_SYNC", "1")
+    db.init_db(temp_db)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with db.get_connection(temp_db) as conn:
+        db.upsert_channel(conn, channel_id="UC_CORE_RSS_1111111111", title="Core Ch", tier="core")
+        db.upsert_channel(conn, channel_id="UC_WATCH_RSS_222222222", title="Trial Ch", tier="watchlist")
+        db.upsert_channel(conn, channel_id="UC_ADHOC_RSS_333333333", title="Adhoc Ch", tier="adhoc")
+        db.upsert_channel(conn, channel_id="UC_MUTED_RSS_444444444", title="Muted Ch", tier="muted")
+
+    seen_channel_ids: list[str] = []
+
+    async def fake_sync(channel_ids: list[str], days_lookback: int = 14) -> dict[str, Any]:
+        seen_channel_ids.extend(channel_ids)
+        return {
+            "channels_checked": len(channel_ids),
+            "errors": {},
+            "items": [
+                {
+                    "video_id": "core_rss_01",
+                    "title": "Core RSS Upload",
+                    "url": "https://www.youtube.com/watch?v=core_rss_01",
+                    "channel_id": "UC_CORE_RSS_1111111111",
+                    "channel_title": "Core Ch",
+                    "published_at": now_iso,
+                    "duration_sec": 600,
+                    "description": "Core desc",
+                },
+                {
+                    "video_id": "wl_rss_0001",
+                    "title": "Trial Watchlist RSS Upload",
+                    "url": "https://www.youtube.com/watch?v=wl_rss_0001",
+                    "channel_id": "UC_WATCH_RSS_222222222",
+                    "channel_title": "Trial Ch",
+                    "published_at": now_iso,
+                    "duration_sec": 720,
+                    "description": "Trial desc",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(youtube_service, "sync_core_rss_feeds", fake_sync)
+
+    with TestClient(app) as client:
+        r_sync = client.post("/api/channels/sync-rss")
+        assert r_sync.status_code == 200
+        assert r_sync.json()["added_new"] == 2
+        assert set(seen_channel_ids) == {"UC_CORE_RSS_1111111111", "UC_WATCH_RSS_222222222"}
+
+        core_ids = {v["id"] for v in client.get("/api/videos?tier=core").json()["videos"]}
+        assert core_ids == {"core_rss_01"}
+
+        explore_ids = {v["id"] for v in client.get("/api/videos?tier=explore").json()["videos"]}
+        assert explore_ids == {"wl_rss_0001"}
+
+
