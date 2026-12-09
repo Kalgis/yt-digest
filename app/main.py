@@ -692,7 +692,10 @@ async def _run_daily_digest(
 
 
 async def _startup_daily_pipeline() -> None:
-    """Run RSS sync, daily Collab Radar, and once-per-day Digest sequentially on first startup."""
+    """Run daily DB backup, RSS sync, daily Collab Radar, and once-per-day Digest sequentially on first startup."""
+    with suppress(Exception):
+        await asyncio.to_thread(db.create_daily_backup)
+
     with db.get_connection() as conn:
         settings = db.get_settings(conn)
         all_channels = db.list_channels(conn)
@@ -720,19 +723,30 @@ async def _startup_daily_pipeline() -> None:
             await _run_daily_digest(force=False)
 
 
+async def _periodic_backup_loop(interval_hours: int = 6) -> None:
+    """Ensure daily backup runs even if the server stays up continuously across midnight."""
+    while True:
+        await asyncio.sleep(max(1, interval_hours) * 3600)
+        with suppress(Exception):
+            await asyncio.to_thread(db.create_daily_backup)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init_db()
     pipeline_task: asyncio.Task[Any] | None = None
+    backup_task: asyncio.Task[Any] | None = None
     if os.environ.get("YT_DIGEST_DISABLE_STARTUP_SYNC") != "1":
         pipeline_task = asyncio.create_task(_startup_daily_pipeline())
+        backup_task = asyncio.create_task(_periodic_backup_loop())
     try:
         yield
     finally:
-        if pipeline_task and not pipeline_task.done():
-            pipeline_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await pipeline_task
+        for t in (pipeline_task, backup_task):
+            if t and not t.done():
+                t.cancel()
+                with suppress(asyncio.CancelledError):
+                    await t
 
 
 app = FastAPI(title="YT Digest", version="0.1.0", lifespan=lifespan)
@@ -1039,6 +1053,19 @@ def health_check() -> dict[str, Any]:
         "digest_state": DIGEST_STATE,
         "last_daily_digest_date": settings.get("last_daily_digest_date", ""),
     }
+
+
+@app.get("/api/backups")
+def get_backups() -> dict[str, Any]:
+    return {
+        "backup_dir": str(db.get_backup_dir()),
+        "backups": db.list_backups(),
+    }
+
+
+@app.post("/api/backups/run")
+async def run_backup_now() -> dict[str, Any]:
+    return await asyncio.to_thread(db.create_daily_backup, force=True)
 
 
 # ---------------------------------------------------------------------------

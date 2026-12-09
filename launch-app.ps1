@@ -1,3 +1,4 @@
+param([switch]$NoBrowser)
 $ErrorActionPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
@@ -77,25 +78,27 @@ if ($env:YT_DIGEST_ALLOW_TAILSCALE -eq "1" -and $HostAddr -eq "127.0.0.1") {
     }
 }
 
-# 4. Launch Chrome PWA app window (falls back cleanly to Chrome --app or default browser)
-$chromeProxy = "C:\Program Files\Google\Chrome\Application\chrome_proxy.exe"
-if (-not (Test-Path $chromeProxy)) {
-    $chromeProxy = "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome_proxy.exe"
-}
-$pwaShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Chrome Apps\YT Digest.lnk"
-
-if ($env:YT_DIGEST_CHROME_APP_ID -and (Test-Path $chromeProxy)) {
-    Start-Process -FilePath $chromeProxy -ArgumentList "--profile-directory=Default", "--app-id=$($env:YT_DIGEST_CHROME_APP_ID)"
-} elseif (Test-Path $pwaShortcut) {
-    Start-Process -FilePath $pwaShortcut
-} else {
-    $chromeExe = (Get-Command "chrome.exe" -ErrorAction SilentlyContinue).Source
-    if (-not $chromeExe -and (Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe")) {
-        $chromeExe = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+# 4. Launch Chrome PWA app window (skipped when started silently via Startup/autostart)
+if (-not $NoBrowser) {
+    $chromeProxy = "C:\Program Files\Google\Chrome\Application\chrome_proxy.exe"
+    if (-not (Test-Path $chromeProxy)) {
+        $chromeProxy = "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome_proxy.exe"
     }
-    if ($chromeExe) {
-        Start-Process -FilePath $chromeExe -ArgumentList "--app=$AppUrl"
+    $pwaShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Chrome Apps\YT Digest.lnk"
+
+    if ($env:YT_DIGEST_CHROME_APP_ID -and (Test-Path $chromeProxy)) {
+        Start-Process -FilePath $chromeProxy -ArgumentList "--profile-directory=Default", "--app-id=$($env:YT_DIGEST_CHROME_APP_ID)"
+    } elseif (Test-Path $pwaShortcut) {
+        Start-Process -FilePath $pwaShortcut
     } else {
-        Start-Process $AppUrl
+        $chromeExe = (Get-Command "chrome.exe" -ErrorAction SilentlyContinue).Source
+        if (-not $chromeExe -and (Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe")) {
+            $chromeExe = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+        }
+        if ($chromeExe) {
+            Start-Process -FilePath $chromeExe -ArgumentList "--app=$AppUrl"
+        } else {
+            Start-Process $AppUrl
+        }
     }
 }

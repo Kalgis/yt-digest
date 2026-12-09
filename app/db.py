@@ -1588,3 +1588,131 @@ def get_excluded_discovery_ids(conn: sqlite3.Connection, shown_days: int = 7) ->
 def get_daily_digest(conn: sqlite3.Connection, digest_date: str) -> dict[str, Any] | None:
     row = conn.execute("SELECT * FROM daily_digests WHERE digest_date = ?", (digest_date,)).fetchone()
     return deserialize_digest(row) if row else None
+
+
+# ---------------------------------------------------------------------------
+# Daily SQLite Backups & Rotation
+# ---------------------------------------------------------------------------
+
+
+def get_backup_dir(db_path: Path | str | None = None) -> Path:
+    """Resolve backup directory (env YT_DIGEST_BACKUP_DIR overrides <db_dir>/backups)."""
+    env_dir = (os.environ.get("YT_DIGEST_BACKUP_DIR") or "").strip()
+    if env_dir:
+        return Path(env_dir)
+    base_db = Path(db_path) if db_path else get_db_path()
+    return base_db.parent / "backups"
+
+
+def list_backups(
+    db_path: Path | str | None = None,
+    backup_dir: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """Return existing yt_digest_*.db backup snapshots ordered newest-first."""
+    bdir = Path(backup_dir) if backup_dir else get_backup_dir(db_path)
+    if not bdir.exists():
+        return []
+    files = sorted(
+        (p for p in bdir.glob("yt_digest_*.db") if p.is_file()),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    return [
+        {
+            "name": p.name,
+            "path": str(p),
+            "size_bytes": p.stat().st_size,
+            "modified_at": datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).replace(microsecond=0).isoformat(),
+        }
+        for p in files
+    ]
+
+
+def _rotate_backups(bdir: Path, keep_count: int) -> list[str]:
+    files = sorted(
+        (p for p in bdir.glob("yt_digest_*.db") if p.is_file()),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    deleted: list[str] = []
+    for old_file in files[keep_count:]:
+        try:
+            old_file.unlink()
+            deleted.append(old_file.name)
+        except OSError:
+            pass
+    return deleted
+
+
+def create_daily_backup(
+    db_path: Path | str | None = None,
+    backup_dir: Path | str | None = None,
+    *,
+    keep_days: int | None = None,
+    force: bool = False,
+    date_str: str | None = None,
+) -> dict[str, Any]:
+    """Create a consistent daily SQLite backup using SQLite online backup API and rotate old snapshots."""
+    src_path = Path(db_path) if db_path else get_db_path()
+    if not src_path.exists():
+        raise FileNotFoundError(f"Brak pliku bazy danych: {src_path}")
+
+    bdir = Path(backup_dir) if backup_dir else get_backup_dir(src_path)
+    bdir.mkdir(parents=True, exist_ok=True)
+
+    if keep_days is not None:
+        keep = max(1, min(60, int(keep_days)))
+    else:
+        try:
+            keep = max(1, min(60, int((os.environ.get("YT_DIGEST_BACKUP_KEEP") or "7").strip())))
+        except ValueError:
+            keep = 7
+
+    today = (date_str or datetime.now().strftime("%Y-%m-%d")).strip()
+    target = bdir / f"yt_digest_{today}.db"
+
+    if target.exists() and not force:
+        deleted_old = _rotate_backups(bdir, keep)
+        kept_files = list_backups(src_path, bdir)
+        return {
+            "created": False,
+            "skipped_reason": "already_exists_today",
+            "path": str(target),
+            "size_bytes": target.stat().st_size,
+            "deleted_old": deleted_old,
+            "kept_count": len(kept_files),
+            "backup_dir": str(bdir),
+        }
+
+    tmp_path = target.with_suffix(".db.tmp")
+    if tmp_path.exists():
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+
+    src_conn: sqlite3.Connection | None = None
+    dst_conn: sqlite3.Connection | None = None
+    try:
+        src_conn = sqlite3.connect(str(src_path), timeout=30.0)
+        dst_conn = sqlite3.connect(str(tmp_path), timeout=30.0)
+        src_conn.backup(dst_conn)
+        dst_conn.commit()
+    finally:
+        if dst_conn is not None:
+            dst_conn.close()
+        if src_conn is not None:
+            src_conn.close()
+
+    os.replace(tmp_path, target)
+    deleted_old = _rotate_backups(bdir, keep)
+    kept_files = list_backups(src_path, bdir)
+    return {
+        "created": True,
+        "skipped_reason": None,
+        "path": str(target),
+        "size_bytes": target.stat().st_size,
+        "deleted_old": deleted_old,
+        "kept_count": len(kept_files),
+        "backup_dir": str(bdir),
+    }

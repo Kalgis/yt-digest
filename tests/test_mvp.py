@@ -2481,5 +2481,70 @@ def test_backfill_missing_published_dates(tmp_path: Path, monkeypatch: pytest.Mo
         assert v2["published_at"] == "2026-10-01T12:00:00+00:00"
 
 
+def test_daily_db_backup_and_rotation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import sqlite3
+
+    temp_db = tmp_path / "yt_digest.db"
+    backup_dir = tmp_path / "backups"
+    monkeypatch.setenv("YT_DIGEST_DB_PATH", str(temp_db))
+    monkeypatch.setenv("YT_DIGEST_BACKUP_DIR", str(backup_dir))
+    monkeypatch.setenv("YT_DIGEST_DISABLE_STARTUP_SYNC", "1")
+    db.init_db(temp_db)
+
+    with db.get_connection(temp_db) as conn:
+        db.upsert_channel(conn, channel_id="UC_BACKUP_11111111111", title="Backup Ch", tier="core")
+        db.upsert_video(
+            conn,
+            video_id="backup_vid1",
+            title="Important Rated Video",
+            url="https://www.youtube.com/watch?v=backup_vid1",
+            channel_id="UC_BACKUP_11111111111",
+            channel_title="Backup Ch",
+            initial_rating="5",
+        )
+
+    # Create 9 daily snapshots with keep_days=7 -> oldest 2 deleted, 7 kept
+    for day in range(1, 10):
+        res = db.create_daily_backup(
+            temp_db,
+            backup_dir,
+            keep_days=7,
+            date_str=f"2026-12-0{day}",
+        )
+        assert res["created"] is True
+
+    remaining = db.list_backups(temp_db, backup_dir)
+    remaining_names = [b["name"] for b in remaining]
+    assert len(remaining_names) == 7
+    assert "yt_digest_2026-12-01.db" not in remaining_names
+    assert "yt_digest_2026-12-02.db" not in remaining_names
+    assert "yt_digest_2026-12-09.db" in remaining_names
+
+    # Verify duplicate call for same day skips cleanly unless forced
+    dup = db.create_daily_backup(temp_db, backup_dir, keep_days=7, date_str="2026-12-09")
+    assert dup["created"] is False
+    assert dup["skipped_reason"] == "already_exists_today"
+
+    # Verify backup file integrity and data
+    bconn = sqlite3.connect(str(backup_dir / "yt_digest_2026-12-09.db"))
+    try:
+        assert bconn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        row = bconn.execute("SELECT title, user_rating FROM videos WHERE id = 'backup_vid1'").fetchone()
+        assert row == ("Important Rated Video", "5")
+    finally:
+        bconn.close()
+
+    # Endpoints work via REST API
+    with TestClient(app) as client:
+        r_run = client.post("/api/backups/run")
+        assert r_run.status_code == 200
+        assert r_run.json()["created"] is True
+
+        r_list = client.get("/api/backups")
+        assert r_list.status_code == 200
+        assert len(r_list.json()["backups"]) >= 1
+
+
+
 
 
