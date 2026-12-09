@@ -73,6 +73,7 @@ if ($env:YT_DIGEST_ALLOW_TAILSCALE -eq "1" -and $HostAddr -eq "127.0.0.1") {
     }
     if ($tsExe) {
         Start-Process -FilePath $tsExe -ArgumentList "serve", "--bg", $Port -WindowStyle Hidden
+        Start-Process -FilePath $tsExe -ArgumentList "serve", "--bg", "--tcp=$Port", "tcp://127.0.0.1:$Port" -WindowStyle Hidden
     }
 }
 

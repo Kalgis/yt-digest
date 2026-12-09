@@ -30,8 +30,9 @@ where tailscale.exe >nul 2>&1 && set "TS_EXE=tailscale.exe"
 if "%TS_EXE%"=="" if exist "C:\Program Files\Tailscale\tailscale.exe" set "TS_EXE=C:\Program Files\Tailscale\tailscale.exe"
 
 if not "%TS_EXE%"=="" if "%BIND_HOST%"=="127.0.0.1" (
-    echo Enabling Tailscale HTTPS Serve for port %YT_DIGEST_PORT%...
+    echo Enabling Tailscale HTTPS Serve and direct Tailnet TCP for port %YT_DIGEST_PORT%...
     "%TS_EXE%" serve --bg %YT_DIGEST_PORT% >nul 2>&1
+    "%TS_EXE%" serve --bg --tcp=%YT_DIGEST_PORT% tcp://127.0.0.1:%YT_DIGEST_PORT% >nul 2>&1
     "%TS_EXE%" serve status
 ) else (
     echo Tailscale CLI not found or --direct specified. Access via Tailscale IP on port %YT_DIGEST_PORT%.

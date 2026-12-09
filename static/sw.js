@@ -1,12 +1,12 @@
 "use strict";
 
-const CACHE_NAME = "yt-digest-shell-v2";
+const CACHE_NAME = "yt-digest-shell-v3";
 const SHELL_URLS = [
   "/",
   "/manifest.webmanifest",
-  "/static/styles.css?v=2",
-  "/static/i18n.js?v=2",
-  "/static/app.js?v=2",
+  "/static/styles.css?v=3",
+  "/static/i18n.js?v=3",
+  "/static/app.js?v=3",
   "/static/icon.svg",
   "/static/icon-192.png"
 ];

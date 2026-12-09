@@ -161,6 +161,8 @@ async def _run_collab_scan(
                 with db.get_connection() as conn:
                     db.update_settings(conn, {"last_collab_scan_at": db.utc_now_iso()})
 
+            await _probe_recent_upcoming_videos(days=14, limit=25)
+
             result = {
                 "channels_scanned": len(targets),
                 "found_total": len(findings),
@@ -321,7 +323,7 @@ def _score_digest_video(v: dict[str, Any]) -> float:
 
 
 async def _probe_recent_upcoming_videos(days: int = 4, limit: int = 35) -> dict[str, int]:
-    """Probe recent undated or upcoming/live videos on YouTube to store scheduled start times."""
+    """Probe recent undated or upcoming/live videos on YouTube to store scheduled start times & dates."""
     cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat()
     with db.get_connection() as conn:
         rows = conn.execute(
@@ -331,6 +333,7 @@ async def _probe_recent_upcoming_videos(days: int = 4, limit: int = 35) -> dict[
             WHERE status IN ('new', 'to_watch')
               AND (
                 live_status IN ('upcoming', 'live')
+                OR published_at IS NULL
                 OR (
                     duration_sec IS NULL
                     AND live_status IS NULL
@@ -364,6 +367,7 @@ async def _probe_recent_upcoming_videos(days: int = 4, limit: int = 35) -> dict[
                     scheduled_start_at=meta.get("scheduled_start_at"),
                     duration_sec=meta.get("duration_sec"),
                     content_format=fmt,
+                    published_at=meta.get("published_at"),
                 )
         return {"probed": len(probed), "upcoming": upcoming_cnt, "live": live_cnt}
     return {"probed": 0, "upcoming": 0, "live": 0}
@@ -1817,6 +1821,50 @@ def get_prompt_bundle(video_id: str) -> dict[str, Any]:
 async def probe_upcoming_videos(days: int = 4, limit: int = 35) -> dict[str, int]:
     """Probe recent undated/live videos to refresh upcoming start times."""
     return await _probe_recent_upcoming_videos(days=days, limit=limit)
+
+
+@app.post("/api/videos/backfill-dates")
+async def backfill_missing_published_dates(limit: int = 120, include_watched: bool = True) -> dict[str, int]:
+    """Backfill missing published_at dates and durations from YouTube watch HTML."""
+    capped = max(1, min(300, limit))
+    status_clause = "" if include_watched else "AND status IN ('new', 'to_watch')"
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT id
+            FROM videos
+            WHERE (published_at IS NULL OR published_at = '') {status_clause}
+            ORDER BY
+                CASE WHEN status IN ('new', 'to_watch') THEN 0 ELSE 1 END ASC,
+                CASE WHEN source = 'collab' THEN 0 ELSE 1 END ASC,
+                created_at DESC
+            LIMIT ?
+            """,
+            (capped,),
+        ).fetchall()
+    probe_ids = [r["id"] for r in rows]
+    if not probe_ids:
+        return {"checked": 0, "updated_dates": 0}
+
+    probed = await youtube_service.probe_live_statuses_async(probe_ids, concurrency=12)
+    updated_dates = 0
+    with db.get_connection() as conn:
+        for vid, meta in probed.items():
+            pub = meta.get("published_at")
+            ls = meta.get("live_status")
+            fmt = "live" if ls in ("upcoming", "live") else None
+            db.update_video_live_metadata(
+                conn,
+                vid,
+                live_status=ls,
+                scheduled_start_at=meta.get("scheduled_start_at"),
+                duration_sec=meta.get("duration_sec"),
+                content_format=fmt,
+                published_at=pub,
+            )
+            if pub:
+                updated_dates += 1
+    return {"checked": len(probe_ids), "updated_dates": updated_dates}
 
 
 @app.post("/api/videos/{video_id}/analyze")

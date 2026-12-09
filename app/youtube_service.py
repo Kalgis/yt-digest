@@ -960,11 +960,28 @@ def parse_watch_live_metadata(html_text: str) -> dict[str, Any]:
     m_sched_epoch = re.search(r'"scheduledStartTime"\s*:\s*"(\d+)"', text)
     m_play_status = re.search(r'"status"\s*:\s*"(LIVE_STREAM_OFFLINE|OK|UNPLAYABLE)"', text)
     m_len = re.search(r'"lengthSeconds"\s*:\s*"(\d+)"', text)
+    m_pub_date = re.search(r'"publishDate"\s*:\s*"([^"]+)"', text)
+    m_up_date = re.search(r'"uploadDate"\s*:\s*"([^"]+)"', text)
 
     is_upcoming = bool(m_upcoming and m_upcoming.group(1) == "true")
     is_live_now = bool(m_live_now and m_live_now.group(1) == "true")
     is_live_content = bool(m_live_content and m_live_content.group(1) == "true")
     play_status = m_play_status.group(1) if m_play_status else ""
+
+    published_at: str | None = None
+    for m_dt in (m_pub_date, m_up_date):
+        if m_dt and not published_at:
+            raw_d = m_dt.group(1).strip()
+            if len(raw_d) == 10 and raw_d[4] == "-" and raw_d[7] == "-":
+                published_at = f"{raw_d}T00:00:00+00:00"
+            else:
+                try:
+                    dt = datetime.fromisoformat(raw_d.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    published_at = dt.astimezone(timezone.utc).isoformat()
+                except ValueError:
+                    pass
 
     scheduled_start_at: str | None = None
     if m_start_ts:
@@ -1004,6 +1021,7 @@ def parse_watch_live_metadata(html_text: str) -> dict[str, Any]:
         "live_status": live_status,
         "scheduled_start_at": scheduled_start_at if live_status in ("upcoming", "live") else None,
         "duration_sec": duration_sec,
+        "published_at": published_at,
     }
 
 
@@ -1071,7 +1089,7 @@ def fetch_video_enrichment(
             "title": None,
             "channel_id": None,
             "channel_title": None,
-            "published_at": None,
+            "published_at": live_meta.get("published_at"),
             "duration_sec": None,
             "description": None,
             "thumbnail_url": None,
@@ -1133,8 +1151,8 @@ def fetch_video_enrichment(
 
     transcript_text, transcript_lang = fetch_transcript(video_id)
 
-    published_at = None
-    if meta.get("upload_date") and len(str(meta["upload_date"])) == 8:
+    published_at = live_meta.get("published_at")
+    if not published_at and meta.get("upload_date") and len(str(meta["upload_date"])) == 8:
         d = str(meta["upload_date"])
         published_at = f"{d[:4]}-{d[4:6]}-{d[6:8]}T00:00:00+00:00"
 

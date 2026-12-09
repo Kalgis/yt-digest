@@ -165,7 +165,7 @@ function fmtDate(iso) {
 }
 
 function fmtPubDate(v) {
-  return v?.published_at ? fmtDate(v.published_at) : _tr("pub_date_unknown", "Data pub.: nieznana");
+  return v?.published_at ? fmtDate(v.published_at) : "";
 }
 
 function fmtScheduleTime(iso) {
@@ -480,7 +480,7 @@ function renderVideoCard(v, opts = {}) {
           ${isCollab ? `<span class="badge badge-collab">${esc(collabLabel)}</span>` : ""}
           ${priorityBadge}
           ${currentRating ? `<span class="badge badge-rating">★ ${esc(currentRating)}/5</span>` : ""}
-          <span>${esc(fmtPubDate(v))}</span>
+          ${fmtPubDate(v) ? `<span>${esc(fmtPubDate(v))}</span>` : ""}
           <span class="badge">${esc(STATUS_LABELS[v.status] || v.status)}</span>
           ${statusAnalysisBadge}
           ${analysis ? `<span class="badge">Fit ${analysis.fit_score}/10 • ${esc(_tr("card_density", "Gęstość"))} ${analysis.value_density}/10</span>` : ""}
@@ -866,7 +866,7 @@ async function openVideoModal(videoId) {
           ${v.series_name ? `<span class="badge badge-series">📺 ${esc(v.series_name)}</span>` : ""}
           ${modalIsUpcoming ? `<span class="badge badge-upcoming">${esc(modalSched ? `${_tr("card_upcoming_prefix", "⏳ Zaplanowane:")} ${modalSched}` : _tr("card_upcoming_generic", "⏳ Zaplanowana premiera / LIVE"))}</span>` : ""}
           ${modalIsLiveNow ? `<span class="badge badge-live-now">${esc(_tr("card_live_now", "🔴 TRWA NA ŻYWO"))}</span>` : ""}
-          <span>${esc(fmtPubDate(v))}</span>
+          ${fmtPubDate(v) ? `<span>${esc(fmtPubDate(v))}</span>` : ""}
           ${dur ? `<span>${esc(dur)}</span>` : ""}
           ${v.has_transcript ? `<span class="badge badge-watch">Transkrypcja (${esc(v.transcript_lang || "ok")})</span>` : `<span class="badge">Brak transkrypcji</span>`}
         </div>
@@ -1159,7 +1159,7 @@ function renderFolderScreenCard(v) {
       <div class="screen-body">
         <div class="video-meta" style="margin-bottom:2px;">
           <strong>${esc(v.channel_title || "Kanał")}</strong>
-          <span>${esc(fmtPubDate(v))}</span>
+          ${fmtPubDate(v) ? `<span>${esc(fmtPubDate(v))}</span>` : ""}
           ${liveBadge}
           ${v.series_name ? `<span class="badge badge-series">📺 ${esc(v.series_name)}</span>` : ""}
           ${verdict ? `<span class="badge ${verdict.cls}">${verdict.label}</span>` : ""}

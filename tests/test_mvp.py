@@ -2421,4 +2421,65 @@ def test_upcoming_live_detection_and_graceful_analyze(tmp_path: Path, monkeypatc
         assert "upcoming001" not in top_ids
 
 
+def test_backfill_missing_published_dates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    html = '{"publishDate":"2026-09-10T06:00:16-07:00","lengthSeconds":"1850","isLiveContent":false}'
+    parsed = youtube_service.parse_watch_live_metadata(html)
+    assert parsed["published_at"] == "2026-09-10T13:00:16+00:00"
+    assert parsed["duration_sec"] == 1850
+
+    temp_db = tmp_path / "test_backfill_dates.db"
+    monkeypatch.setenv("YT_DIGEST_DB_PATH", str(temp_db))
+    monkeypatch.setenv("YT_DIGEST_DISABLE_STARTUP_SYNC", "1")
+    db.init_db(temp_db)
+
+    with db.get_connection(temp_db) as conn:
+        db.upsert_channel(conn, channel_id="UC_BACKFILL_1111111111", title="Backfill Ch", tier="core")
+        db.upsert_video(
+            conn,
+            video_id="nodate_vid1",
+            title="Undated Collab Video",
+            url="https://www.youtube.com/watch?v=nodate_vid1",
+            channel_id="UC_BACKFILL_1111111111",
+            channel_title="Backfill Ch",
+            published_at=None,
+            source="collab",
+        )
+        db.upsert_video(
+            conn,
+            video_id="hasdate_vid",
+            title="Already Dated Video",
+            url="https://www.youtube.com/watch?v=hasdate_vid",
+            channel_id="UC_BACKFILL_1111111111",
+            channel_title="Backfill Ch",
+            published_at="2026-10-01T12:00:00+00:00",
+        )
+
+    async def fake_probe(ids: list[str], concurrency: int = 12, timeout: float = 8.0) -> dict[str, Any]:
+        return {
+            vid: {
+                "live_status": "none",
+                "scheduled_start_at": None,
+                "duration_sec": 1234,
+                "published_at": "2026-09-10T13:00:16+00:00",
+            }
+            for vid in ids
+        }
+
+    monkeypatch.setattr(youtube_service, "probe_live_statuses_async", fake_probe)
+
+    with TestClient(app) as client:
+        r = client.post("/api/videos/backfill-dates?limit=50")
+        assert r.status_code == 200
+        assert r.json()["checked"] == 1
+        assert r.json()["updated_dates"] == 1
+
+        v1 = client.get("/api/videos/nodate_vid1").json()["video"]
+        assert v1["published_at"] == "2026-09-10T13:00:16+00:00"
+        assert v1["duration_sec"] == 1234
+
+        v2 = client.get("/api/videos/hasdate_vid").json()["video"]
+        assert v2["published_at"] == "2026-10-01T12:00:00+00:00"
+
+
+
 

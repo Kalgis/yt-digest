@@ -1018,18 +1018,20 @@ def update_video_live_metadata(
     scheduled_start_at: str | None = None,
     duration_sec: int | None = None,
     content_format: str | None = None,
+    published_at: str | None = None,
 ) -> None:
-    """Update live/upcoming status, scheduled start time, and fallback duration/format."""
+    """Update live/upcoming status, scheduled start time, and fallback duration/format/published_at."""
     conn.execute(
         """
         UPDATE videos
         SET live_status = ?,
             scheduled_start_at = ?,
             duration_sec = COALESCE(?, duration_sec),
-            content_format = COALESCE(?, content_format)
+            content_format = COALESCE(?, content_format),
+            published_at = COALESCE(NULLIF(published_at, ''), NULLIF(?, ''))
         WHERE id = ?
         """,
-        (live_status, scheduled_start_at, duration_sec, content_format, video_id),
+        (live_status, scheduled_start_at, duration_sec, content_format, published_at or "", video_id),
     )
 
 
