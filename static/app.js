@@ -71,6 +71,26 @@ function getPriorityMeta(key) {
 
 const PRIORITY_KEYS = ["key", "for_fun", "when_time", "later"];
 
+const VERDICT_META = {
+  get watch() { return getVerdictMeta("watch"); },
+  get summary_enough() { return getVerdictMeta("summary_enough"); },
+  get skip() { return getVerdictMeta("skip"); },
+};
+
+const TIER_META = {
+  get core() { return getTierMeta("core"); },
+  get watchlist() { return getTierMeta("watchlist"); },
+  get adhoc() { return getTierMeta("adhoc"); },
+  get muted() { return getTierMeta("muted"); },
+};
+
+const PRIORITY_META = {
+  get key() { return getPriorityMeta("key"); },
+  get for_fun() { return getPriorityMeta("for_fun"); },
+  get when_time() { return getPriorityMeta("when_time"); },
+  get later() { return getPriorityMeta("later"); },
+};
+
 function renderSimpleMarkdown(md) {
   const safe = esc(md || "");
   return safe
@@ -1110,7 +1130,15 @@ async function loadFolders() {
 function renderFolderScreenCard(v) {
   const analysis = v.ai_analysis;
   const dur = fmtDuration(v.duration_sec);
-  const verdict = analysis ? VERDICT_META[analysis.verdict] || VERDICT_META.summary_enough : null;
+  const verdict = analysis ? getVerdictMeta(analysis.verdict) : null;
+  const isUpcoming = v.live_status === "upcoming" || Boolean(v.is_upcoming);
+  const isLiveNow = v.live_status === "live";
+  const schedStr = fmtScheduleTime(v.scheduled_start_at);
+  const liveBadge = isUpcoming
+    ? `<span class="badge badge-upcoming">${esc(schedStr ? `${_tr("card_upcoming_prefix", "⏳ Zaplanowane:")} ${schedStr}` : _tr("card_upcoming_generic", "⏳ Zaplanowana premiera / LIVE"))}</span>`
+    : isLiveNow
+    ? `<span class="badge badge-live-now">${esc(_tr("card_live_now", "🔴 TRWA NA ŻYWO"))}</span>`
+    : "";
   const topicsBadges = (v.topics || [])
     .map((tp) => `<span class="badge badge-topic">📂 Temat: ${esc(tp.name)}</span>`)
     .join(" ");
@@ -1132,6 +1160,7 @@ function renderFolderScreenCard(v) {
         <div class="video-meta" style="margin-bottom:2px;">
           <strong>${esc(v.channel_title || "Kanał")}</strong>
           <span>${esc(fmtPubDate(v))}</span>
+          ${liveBadge}
           ${v.series_name ? `<span class="badge badge-series">📺 ${esc(v.series_name)}</span>` : ""}
           ${verdict ? `<span class="badge ${verdict.cls}">${verdict.label}</span>` : ""}
           ${v.user_rating ? `<span class="badge badge-rating">★ ${esc(v.user_rating)}/5</span>` : ""}
