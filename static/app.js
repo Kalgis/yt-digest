@@ -1708,7 +1708,7 @@ document.addEventListener("click", async (ev) => {
   const wlBtn = t.closest("[data-yt-watch-later]");
   if (wlBtn) {
     const vid = wlBtn.dataset.ytWatchLater;
-    window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}&ytd_wl=1`, "_blank", "noopener");
+    window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}&ytd_wl=1#ytd_wl=1`, "_blank", "noopener");
     try {
       await api(`/api/videos/${encodeURIComponent(vid)}/feedback`, {
         method: "PATCH",

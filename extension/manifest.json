@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YT Digest Sync",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Automatycznie oznacza obejrzane filmy na YouTube, synchronizuje Historię/Polubione/Watch Later i dodaje oceny 1-5.",
   "permissions": [],
   "host_permissions": [

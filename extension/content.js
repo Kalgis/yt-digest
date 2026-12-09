@@ -14,6 +14,32 @@
   let currentState = { status: null, user_rating: null, priority_tag: null };
   let lastUrl = location.href;
   let scrollAbortRequested = false;
+  let pendingWatchLaterVid = null;
+  let watchLaterInFlight = false;
+
+  function captureWatchLaterIntent() {
+    try {
+      const u = new URL(location.href);
+      const vid = extractVideoId(u.href);
+      const hasQuery = u.searchParams.get("ytd_wl") === "1";
+      const hasHash = /(?:^|[#&])ytd_wl=1(?:&|$)/.test(u.hash || "");
+      if (vid && (hasQuery || hasHash)) {
+        pendingWatchLaterVid = vid;
+        if (hasQuery) u.searchParams.delete("ytd_wl");
+        if (hasHash) {
+          const cleanHash = (u.hash || "")
+            .replace(/^#/, "")
+            .split("&")
+            .filter((part) => part && part !== "ytd_wl=1")
+            .join("&");
+          u.hash = cleanHash ? `#${cleanHash}` : "";
+        }
+        history.replaceState(null, "", u.toString());
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }
 
   function extractVideoId(urlStr) {
     try {
@@ -278,57 +304,152 @@
     return new Promise((r) => setTimeout(r, ms));
   }
 
-  async function triggerAutoWatchLater() {
-    const u = new URL(location.href);
-    if (u.searchParams.get("ytd_wl") !== "1") return;
-    u.searchParams.delete("ytd_wl");
-    history.replaceState(null, "", u.toString());
+  function isElementVisible(el) {
+    if (!el) return false;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
 
-    for (let attempt = 0; attempt < 14; attempt++) {
-      let saveBtn = document.querySelector(
-        '#actions button[aria-label*="Zapisz" i], #actions button[aria-label*="Save" i], ytd-watch-metadata button[aria-label*="Zapisz" i], ytd-watch-metadata button[aria-label*="Save" i]'
-      );
-      if (!saveBtn) {
-        const moreBtn = document.querySelector(
-          '#actions #button-shape button, ytd-watch-metadata #top-level-buttons-computed ~ ytd-button-renderer button, #actions button[aria-label*="Więcej" i], #actions button[aria-label*="More actions" i]'
-        );
-        if (moreBtn) {
-          moreBtn.click();
-          await delay(350);
-          const menuItems = Array.from(document.querySelectorAll("ytd-menu-service-item-renderer, yt-list-item-view-model"));
-          saveBtn = menuItems.find((el) => /zapisz|save/i.test(el.textContent || ""));
+  function findVisibleSaveButton() {
+    const scope =
+      document.querySelector("ytd-watch-metadata #actions") ||
+      document.querySelector("#above-the-fold #actions") ||
+      document.querySelector("#menu-container");
+    if (!scope) return null;
+    const candidates = Array.from(scope.querySelectorAll('button, [role="button"]')).filter(isElementVisible);
+    return (
+      candidates.find((btn) => {
+        const label = [btn.getAttribute("aria-label"), btn.getAttribute("title"), btn.textContent]
+          .filter(Boolean)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!label) return false;
+        if (/(pobierz|download|udostępnij|share|klip|clip|dzięki|thanks|więcej|more actions)/i.test(label)) {
+          return false;
         }
-      }
-      if (saveBtn) {
-        saveBtn.click();
-        for (let wait = 0; wait < 10; wait++) {
-          await delay(300);
-          const rows = Array.from(
-            document.querySelectorAll(
-              "ytd-playlist-add-to-option-renderer, ytd-add-to-playlist-renderer yt-list-item-view-model, tp-yt-paper-checkbox"
-            )
-          );
-          const wlRow = rows.find((el) => /do obejrzenia|watch later/i.test(el.textContent || ""));
-          if (wlRow) {
-            const cb = wlRow.matches('[role="checkbox"], tp-yt-paper-checkbox')
-              ? wlRow
-              : wlRow.querySelector('[role="checkbox"], tp-yt-paper-checkbox, #checkbox');
-            const alreadyChecked =
-              cb?.getAttribute("aria-checked") === "true" || cb?.hasAttribute("checked");
-            if (!alreadyChecked) {
-              (cb || wlRow).click();
-              await delay(300);
-            }
-            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true }));
-            document.querySelector("tp-yt-iron-overlay-backdrop")?.click();
-            renderWatchBar("Dodano do Watch Later na YT ✓");
-            return;
+        return /\b(zapisz|save)\b/i.test(label);
+      }) || null
+    );
+  }
+
+  function findVisibleMoreActionsButton() {
+    const selectors = [
+      'ytd-watch-metadata #actions ytd-menu-renderer button[aria-label*="Więcej" i]',
+      'ytd-watch-metadata #actions ytd-menu-renderer button[aria-label*="More actions" i]',
+      'ytd-watch-metadata #actions ytd-menu-renderer > yt-button-shape button',
+      'ytd-watch-metadata #actions ytd-menu-renderer yt-icon-button button',
+      'ytd-watch-metadata #actions button[aria-label*="Więcej" i]',
+      'ytd-watch-metadata #actions button[aria-label*="More actions" i]',
+      '#above-the-fold #actions ytd-menu-renderer button[aria-label*="Więcej" i]',
+      '#above-the-fold #actions ytd-menu-renderer button[aria-label*="More actions" i]',
+      '#above-the-fold #actions ytd-menu-renderer > yt-button-shape button'
+    ];
+    for (const sel of selectors) {
+      const matches = Array.from(document.querySelectorAll(sel)).filter(isElementVisible);
+      if (matches.length) return matches[0];
+    }
+    return null;
+  }
+
+  function closeYtPopup() {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true }));
+    const closeBtn = Array.from(
+      document.querySelectorAll(
+        'ytd-popup-container button[aria-label*="Zamknij" i], ytd-popup-container button[aria-label*="Close" i], tp-yt-paper-dialog button[aria-label*="Close" i]'
+      )
+    ).find(isElementVisible);
+    if (closeBtn) closeBtn.click();
+    const backdrop = document.querySelector("tp-yt-iron-overlay-backdrop");
+    if (backdrop && isElementVisible(backdrop)) backdrop.click();
+  }
+
+  async function addToNativeWatchLater() {
+    if (!currentVideoId || watchLaterInFlight) return false;
+    watchLaterInFlight = true;
+    try {
+      for (let attempt = 0; attempt < 16; attempt++) {
+        let saveBtn = findVisibleSaveButton();
+        if (!saveBtn) {
+          const moreBtn = findVisibleMoreActionsButton();
+          if (moreBtn) {
+            moreBtn.click();
+            await delay(450);
+            const popupScope = document.querySelector("ytd-popup-container") || document;
+            const menuItems = Array.from(
+              popupScope.querySelectorAll(
+                'ytd-menu-service-item-renderer, yt-list-item-view-model, tp-yt-paper-item, [role="menuitem"]'
+              )
+            ).filter(isElementVisible);
+            saveBtn =
+              menuItems.find((el) => {
+                const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+                return /\b(zapisz|save)\b/i.test(txt) && !/(pobierz|download)/i.test(txt);
+              }) || null;
           }
         }
+
+        if (saveBtn) {
+          saveBtn.click();
+          for (let wait = 0; wait < 12; wait++) {
+            await delay(300);
+            const dialogScope =
+              document.querySelector(
+                "ytd-add-to-playlist-renderer, tp-yt-paper-dialog, yt-sheet-view-model, ytd-popup-container"
+              ) || document;
+            const rows = Array.from(
+              dialogScope.querySelectorAll(
+                'ytd-playlist-add-to-option-renderer, toggleable-list-item-view-model, yt-list-item-view-model, tp-yt-paper-checkbox, [role="checkbox"], [role="option"], [role="menuitemcheckbox"]'
+              )
+            ).filter(isElementVisible);
+            const wlRow = rows.find((el) => /do obejrzenia|watch later/i.test(el.textContent || ""));
+            if (wlRow) {
+              const ctrl =
+                (wlRow.matches('[role="checkbox"], tp-yt-paper-checkbox, input[type="checkbox"]')
+                  ? wlRow
+                  : wlRow.querySelector(
+                      '[role="checkbox"], tp-yt-paper-checkbox, input[type="checkbox"], button'
+                    )) || wlRow;
+              const ctrlLabel = (ctrl.getAttribute?.("aria-label") || wlRow.getAttribute?.("aria-label") || "").trim();
+              const alreadyChecked =
+                ctrl.getAttribute?.("aria-checked") === "true" ||
+                ctrl.getAttribute?.("aria-pressed") === "true" ||
+                ctrl.getAttribute?.("aria-selected") === "true" ||
+                ctrl.hasAttribute?.("checked") ||
+                Boolean(ctrl.checked) ||
+                wlRow.getAttribute?.("aria-checked") === "true" ||
+                wlRow.getAttribute?.("aria-selected") === "true" ||
+                wlRow.hasAttribute?.("checked") ||
+                /(usuń z|remove from|zapisano w|saved to)/i.test(ctrlLabel);
+
+              if (!alreadyChecked) {
+                ctrl.click();
+                await delay(450);
+                renderWatchBar("Dodano do Watch Later na YT ✓");
+              } else {
+                renderWatchBar("Już na Watch Later na YT ✓");
+              }
+              closeYtPopup();
+              return true;
+            }
+          }
+        }
+        await delay(500);
       }
-      await delay(500);
+      renderWatchBar("Kliknij natywne Zapisz → Do obejrzenia poniżej");
+      return false;
+    } finally {
+      watchLaterInFlight = false;
     }
-    renderWatchBar("Kliknij natywne Zapisz → Do obejrzenia poniżej");
+  }
+
+  async function triggerAutoWatchLater() {
+    captureWatchLaterIntent();
+    if (!currentVideoId || pendingWatchLaterVid !== currentVideoId) return;
+    pendingWatchLaterVid = null;
+    await addToNativeWatchLater();
   }
 
   function parseCardDurationSec(card) {
@@ -659,6 +780,7 @@
   }
 
   function handleNavigation() {
+    captureWatchLaterIntent();
     const vid = extractVideoId(location.href);
     if (vid !== currentVideoId) {
       currentVideoId = vid;
@@ -671,7 +793,7 @@
           triggerAutoWatchLater();
         }, 700);
       }
-    } else if (vid && new URL(location.href).searchParams.get("ytd_wl") === "1") {
+    } else if (vid && pendingWatchLaterVid === vid) {
       triggerAutoWatchLater();
     }
     renderListPanel();
@@ -700,6 +822,7 @@
     const toWatchBtn = ev.target.closest?.("[data-ext-towatch]");
     if (toWatchBtn) {
       sendWatchEvent({ status: "to_watch" });
+      addToNativeWatchLater();
       return;
     }
     const nativeThumbBtn = ev.target.closest?.(
@@ -738,6 +861,7 @@
     }
   }, 2000);
 
+  captureWatchLaterIntent();
   window.addEventListener("yt-navigate-finish", handleNavigation);
   handleNavigation();
 })();
