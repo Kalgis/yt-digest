@@ -257,6 +257,8 @@ async def _run_rss_sync(days_lookback: int | None = None) -> dict[str, Any]:
 
                 smart_attached = _sync_all_smart_topics(conn)
 
+            await _probe_recent_upcoming_videos(days=4, limit=35)
+
             result = {
                 "channels_checked": sync_result["channels_checked"],
                 "videos_fetched": len(sync_result["items"]),
@@ -316,6 +318,83 @@ def _score_digest_video(v: dict[str, Any]) -> float:
     unseen = 12.0 if v.get("status") in ("new", "to_watch") else 0.0
     liked = 4.0 if int(v.get("user_rating") or 0) >= 4 else 0.0
     return verdict_bonus + fit + density + prio + collab + unseen + liked
+
+
+async def _probe_recent_upcoming_videos(days: int = 4, limit: int = 35) -> dict[str, int]:
+    """Probe recent undated or upcoming/live videos on YouTube to store scheduled start times."""
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT id
+            FROM videos
+            WHERE status IN ('new', 'to_watch')
+              AND (
+                live_status IN ('upcoming', 'live')
+                OR (
+                    duration_sec IS NULL
+                    AND live_status IS NULL
+                    AND COALESCE(NULLIF(published_at, ''), created_at) >= ?
+                )
+              )
+            ORDER BY COALESCE(NULLIF(published_at, ''), created_at) DESC
+            LIMIT ?
+            """,
+            (cutoff_iso, max(1, min(100, limit))),
+        ).fetchall()
+    probe_ids = [r["id"] for r in rows]
+    if not probe_ids:
+        return {"probed": 0, "upcoming": 0, "live": 0}
+    with suppress(Exception):
+        probed = await youtube_service.probe_live_statuses_async(probe_ids)
+        upcoming_cnt = 0
+        live_cnt = 0
+        with db.get_connection() as conn:
+            for vid, meta in probed.items():
+                ls = meta.get("live_status")
+                if ls == "upcoming":
+                    upcoming_cnt += 1
+                elif ls == "live":
+                    live_cnt += 1
+                fmt = "live" if ls in ("upcoming", "live") else None
+                db.update_video_live_metadata(
+                    conn,
+                    vid,
+                    live_status=ls,
+                    scheduled_start_at=meta.get("scheduled_start_at"),
+                    duration_sec=meta.get("duration_sec"),
+                    content_format=fmt,
+                )
+        return {"probed": len(probed), "upcoming": upcoming_cnt, "live": live_cnt}
+    return {"probed": 0, "upcoming": 0, "live": 0}
+
+
+def _format_upcoming_notice(live_status: str, scheduled_start_at: str | None, lang: str = "pl") -> str:
+    is_en = str(lang or "pl").strip().lower() == "en"
+    time_str = ""
+    if scheduled_start_at:
+        try:
+            dt = datetime.fromisoformat(scheduled_start_at.replace("Z", "+00:00")).astimezone()
+            time_str = dt.strftime("%d.%m %H:%M")
+        except ValueError:
+            time_str = scheduled_start_at[:16]
+    if live_status == "live":
+        return (
+            "🔴 Stream is currently live. Full AI analysis (with transcript) will be available after it finishes."
+            if is_en
+            else "🔴 Transmisja trwa obecnie na żywo. Pełna analiza AI (z transkrypcją) będzie dostępna po jej zakończeniu."
+        )
+    if time_str:
+        return (
+            f"⏳ Scheduled stream / premiere — starts at {time_str}. AI analysis will be available after broadcast."
+            if is_en
+            else f"⏳ Zaplanowana transmisja / premiera — start: {time_str}. Analiza AI będzie dostępna po zakończeniu emisji."
+        )
+    return (
+        "⏳ This video hasn't aired yet (scheduled stream / premiere). AI analysis will be available after broadcast."
+        if is_en
+        else "⏳ Ten materiał jeszcze się nie odbył (zaplanowana premiera / LIVE). Analiza AI będzie dostępna po emisji."
+    )
 
 
 def _pre_rank_digest_candidate(
@@ -417,6 +496,9 @@ async def _run_daily_digest(
                 recent_pool = [v for v in all_pool if _in_window(v, cutoff_week)]
             if not recent_pool:
                 recent_pool = all_pool[:18]
+            aired_pool = [v for v in recent_pool if v.get("live_status") != "upcoming"]
+            if aired_pool:
+                recent_pool = aired_pool
 
             max_an = (
                 analyze_limit
@@ -445,7 +527,7 @@ async def _run_daily_digest(
                             liked_tokens.update(recommender.tokenize(str(tg)))
 
                 unanalyzed_sorted = sorted(
-                    [v for v in recent_pool if not v.get("ai_analysis")],
+                    [v for v in recent_pool if not v.get("ai_analysis") and v.get("live_status") not in ("upcoming", "live")],
                     key=lambda x: _pre_rank_digest_candidate(x, ch_rep_map, liked_tokens, now_utc),
                     reverse=True,
                 )
@@ -481,7 +563,11 @@ async def _run_daily_digest(
                                     transcript_text=enriched.get("transcript_text"),
                                     transcript_lang=enriched.get("transcript_lang"),
                                     comments=enriched.get("comments"),
+                                    live_status=enriched.get("live_status") if enriched.get("live_status") is not None else db._UNSET,
+                                    scheduled_start_at=enriched.get("scheduled_start_at") if enriched.get("live_status") is not None else db._UNSET,
                                 ) or v
+                            if v.get("live_status") in ("upcoming", "live") and not v.get("transcript_text"):
+                                continue
                         similar = recommender.find_similar_rated_videos(v, rated, top_k=5, embeddings=emb_map or None)
                         analysis = await llm_service.analyze_video_with_ai(v, settings, similar)
                         with db.get_connection() as conn:
@@ -838,6 +924,8 @@ async def _add_single_url_and_maybe_enrich(
                 transcript_text=enriched.get("transcript_text"),
                 transcript_lang=enriched.get("transcript_lang"),
                 comments=enriched.get("comments"),
+                live_status=enriched.get("live_status") if enriched.get("live_status") is not None else db._UNSET,
+                scheduled_start_at=enriched.get("scheduled_start_at") if enriched.get("live_status") is not None else db._UNSET,
             )
             if cid and video:
                 ch = db.get_channel(conn, cid)
@@ -1676,6 +1764,8 @@ async def enrich_video(video_id: str) -> dict[str, Any]:
             transcript_text=enriched.get("transcript_text"),
             transcript_lang=enriched.get("transcript_lang"),
             comments=enriched.get("comments"),
+            live_status=enriched.get("live_status") if enriched.get("live_status") is not None else db._UNSET,
+            scheduled_start_at=enriched.get("scheduled_start_at") if enriched.get("live_status") is not None else db._UNSET,
         )
         rule_skipped_reason: str | None = None
         if cid and updated:
@@ -1723,6 +1813,12 @@ def get_prompt_bundle(video_id: str) -> dict[str, Any]:
     return {"video_id": video_id, "prompt": prompt, "similar_used": similar}
 
 
+@app.post("/api/videos/probe-upcoming")
+async def probe_upcoming_videos(days: int = 4, limit: int = 35) -> dict[str, int]:
+    """Probe recent undated/live videos to refresh upcoming start times."""
+    return await _probe_recent_upcoming_videos(days=days, limit=limit)
+
+
 @app.post("/api/videos/{video_id}/analyze")
 async def analyze_video(video_id: str, force_enrich: bool = False) -> dict[str, Any]:
     with db.get_connection() as conn:
@@ -1731,7 +1827,7 @@ async def analyze_video(video_id: str, force_enrich: bool = False) -> dict[str, 
     if not video:
         raise HTTPException(status_code=404, detail="Nie znaleziono filmu.")
 
-    if force_enrich or (not video.get("transcript_text") and not video.get("comments")):
+    if force_enrich or video.get("live_status") in ("upcoming", "live") or (not video.get("transcript_text") and not video.get("comments")):
         enriched = await asyncio.to_thread(
             youtube_service.fetch_video_enrichment,
             video_id,
@@ -1757,6 +1853,8 @@ async def analyze_video(video_id: str, force_enrich: bool = False) -> dict[str, 
                 transcript_text=enriched.get("transcript_text"),
                 transcript_lang=enriched.get("transcript_lang"),
                 comments=enriched.get("comments"),
+                live_status=enriched.get("live_status") if enriched.get("live_status") is not None else db._UNSET,
+                scheduled_start_at=enriched.get("scheduled_start_at") if enriched.get("live_status") is not None else db._UNSET,
             )
             if cid and video:
                 ch = db.get_channel(conn, cid)
@@ -1765,7 +1863,7 @@ async def analyze_video(video_id: str, force_enrich: bool = False) -> dict[str, 
                     conn,
                     video_id,
                     series_name=cls_meta["series_name"],
-                    content_format=cls_meta["content_format"],
+                    content_format="live" if video.get("live_status") in ("upcoming", "live") else cls_meta["content_format"],
                     video_folder=cls_meta["video_folder"] if (ch and ch.get("is_mega_channel")) else None,
                 )
                 ok, reason = recommender.evaluate_channel_rules(
@@ -1777,6 +1875,20 @@ async def analyze_video(video_id: str, force_enrich: bool = False) -> dict[str, 
                     video = db.update_video_feedback(conn, video_id, status="skipped")
                     return {"mode": "rule_skipped", "reason": reason, "video": video, "similar_used": []}
                 video = db.get_video(conn, video_id)
+
+    if video and (video.get("live_status") == "upcoming" or (video.get("live_status") == "live" and not video.get("transcript_text"))):
+        mode = "upcoming" if video.get("live_status") == "upcoming" else "live_now"
+        return {
+            "mode": mode,
+            "scheduled_start_at": video.get("scheduled_start_at"),
+            "message": _format_upcoming_notice(
+                video.get("live_status") or "upcoming",
+                video.get("scheduled_start_at"),
+                settings.get("ui_language", "pl"),
+            ),
+            "video": video,
+            "similar_used": [],
+        }
 
     with db.get_connection() as conn:
         rated = db.list_rated_videos(conn)

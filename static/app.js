@@ -148,6 +148,36 @@ function fmtPubDate(v) {
   return v?.published_at ? fmtDate(v.published_at) : _tr("pub_date_unknown", "Data pub.: nieznana");
 }
 
+function fmtScheduleTime(iso) {
+  if (!iso) return "";
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return String(iso).slice(0, 16);
+    const now = new Date();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const hhmm = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (
+      dt.getFullYear() === now.getFullYear() &&
+      dt.getMonth() === now.getMonth() &&
+      dt.getDate() === now.getDate()
+    ) {
+      return `${_tr("date_today", "dziś")} ${hhmm}`;
+    }
+    if (
+      dt.getFullYear() === tomorrow.getFullYear() &&
+      dt.getMonth() === tomorrow.getMonth() &&
+      dt.getDate() === tomorrow.getDate()
+    ) {
+      return `${_tr("date_tomorrow", "jutro")} ${hhmm}`;
+    }
+    const locale = typeof window.getUiLang === "function" && window.getUiLang() === "en" ? "en-US" : "pl-PL";
+    const dayStr = dt.toLocaleDateString(locale, { day: "2-digit", month: "short" });
+    return `${dayStr}, ${hhmm}`;
+  } catch {
+    return String(iso).slice(0, 16);
+  }
+}
+
 function timestampToSeconds(ts) {
   if (!ts) return 0;
   const parts = String(ts).trim().split(":").map((x) => parseInt(x, 10));
@@ -368,16 +398,49 @@ function renderVideoCard(v, opts = {}) {
   const isCollab = v.source === "collab" || Boolean(v.collab_for_channel_id);
   const collabLabel = v.collab_for_channel_title ? `Collab: ${v.collab_for_channel_title}` : "Collab";
   const folderName = v.effective_folder || v.channel_folder;
-  const formatBadge =
-    v.content_format === "live"
-      ? `<span class="badge badge-live">🔴 LIVE</span>`
-      : v.content_format === "podcast"
-      ? `<span class="badge badge-podcast">🎙️ Podcast</span>`
-      : "";
+  const isUpcoming = v.live_status === "upcoming" || Boolean(v.is_upcoming);
+  const isLiveNow = v.live_status === "live";
+  const schedLabel = fmtScheduleTime(v.scheduled_start_at);
+
+  const formatBadge = isUpcoming
+    ? `<span class="badge badge-upcoming">${esc(
+        schedLabel ? `${_tr("card_upcoming_prefix", "⏳ Zaplanowane:")} ${schedLabel}` : _tr("card_upcoming_generic", "⏳ Zaplanowana premiera / LIVE")
+      )}</span>`
+    : isLiveNow
+    ? `<span class="badge badge-live-now">${esc(_tr("card_live_now", "🔴 TRWA NA ŻYWO"))}</span>`
+    : v.content_format === "live"
+    ? `<span class="badge badge-live">🔴 LIVE</span>`
+    : v.content_format === "podcast"
+    ? `<span class="badge badge-podcast">🎙️ Podcast</span>`
+    : "";
   const seriesBadge = v.series_name
     ? `<span class="badge badge-series" data-series-click="${esc(v.series_name)}" style="cursor:pointer;">📺 #${esc(v.series_name)}</span>`
     : "";
   const vipBadge = v.channel_is_priority ? `<span class="badge badge-vip">${esc(_tr("card_vip", "⭐ Pilny"))}</span>` : "";
+
+  const statusAnalysisBadge = verdict
+    ? `<span class="badge ${verdict.cls}">${verdict.label}</span>`
+    : isUpcoming
+    ? `<span class="badge badge-upcoming">${esc(_tr("card_not_aired", "Przed emisją"))}</span>`
+    : `<span class="badge">${esc(_tr("card_no_analysis", "Bez analizy"))}</span>`;
+
+  const bodyLeadHtml = analysis?.one_liner
+    ? `<p class="video-oneliner">${esc(analysis.one_liner)}</p>`
+    : isUpcoming
+    ? `<div class="upcoming-banner">${esc(
+        schedLabel
+          ? _tr("card_upcoming_hint", "Zaplanowana transmisja na {time} — streszczenie AI będzie dostępne po emisji.").replace("{time}", schedLabel)
+          : _tr("card_upcoming_hint_generic", "Materiał jeszcze się nie odbył — streszczenie AI będzie dostępne po zakończeniu emisji.")
+      )}</div>`
+    : isLiveNow
+    ? `<div class="upcoming-banner">${esc(_tr("card_live_now_hint", "Transmisja trwa obecnie na żywo — analiza AI będzie dostępna po zakończeniu."))}</div>`
+    : `<p class="video-oneliner muted">${esc((v.description || "").slice(0, 170) || _tr("card_no_desc", "Brak opisu — kliknij Analizuj AI lub Szczegóły."))}</p>`;
+
+  const analyzeBtnLabel = isUpcoming
+    ? _tr("card_check_aired_btn", "Sprawdź status")
+    : analysis
+    ? _tr("card_reanalyze_btn", "Ponów AI")
+    : _tr("card_analyze_btn", "Analizuj AI");
 
   return `
     <article class="video-card ${isDone ? "is-done" : ""} ${isFocused ? "is-focused" : ""}" data-video-id="${esc(v.id)}" data-index="${idx}" data-new-impression="${v.status === "new" ? "1" : "0"}">
@@ -399,24 +462,20 @@ function renderVideoCard(v, opts = {}) {
           ${currentRating ? `<span class="badge badge-rating">★ ${esc(currentRating)}/5</span>` : ""}
           <span>${esc(fmtPubDate(v))}</span>
           <span class="badge">${esc(STATUS_LABELS[v.status] || v.status)}</span>
-          ${verdict ? `<span class="badge ${verdict.cls}">${verdict.label}</span>` : `<span class="badge">${esc(_tr("card_no_analysis", "Bez analizy"))}</span>`}
+          ${statusAnalysisBadge}
           ${analysis ? `<span class="badge">Fit ${analysis.fit_score}/10 • ${esc(_tr("card_density", "Gęstość"))} ${analysis.value_density}/10</span>` : ""}
           ${typeof v.semantic_score === "number" ? `<span class="badge">${esc(_tr("card_semantic", "Semantyka"))} ${v.semantic_score}%</span>` : ""}
         </div>
 
         <h3 class="video-title" data-open-video="${esc(v.id)}">${esc(v.title)}</h3>
 
-        ${
-          analysis?.one_liner
-            ? `<p class="video-oneliner">${esc(analysis.one_liner)}</p>`
-            : `<p class="video-oneliner muted">${esc((v.description || "").slice(0, 170) || _tr("card_no_desc", "Brak opisu — kliknij Analizuj AI lub Szczegóły."))}</p>`
-        }
+        ${bodyLeadHtml}
 
         ${tagsHtml ? `<div style="margin-bottom:8px;">${tagsHtml}</div>` : ""}
 
         <div class="video-actions">
           <button class="btn btn-sm btn-primary" data-open-video="${esc(v.id)}">${esc(_tr("card_details_btn", "Szczegóły / Streszczenie"))}</button>
-          <button class="btn btn-sm" data-analyze-one="${esc(v.id)}">${esc(analysis ? _tr("card_reanalyze_btn", "Ponów AI") : _tr("card_analyze_btn", "Analizuj AI"))}</button>
+          <button class="btn btn-sm" data-analyze-one="${esc(v.id)}">${esc(analyzeBtnLabel)}</button>
           <button class="btn btn-sm ${v.status === "watched" ? "btn-active" : ""}" data-status="${esc(v.id)}" data-val="watched">${esc(_tr("card_watched_btn", "Obejrzane"))}</button>
           <button class="btn btn-sm ${v.status === "summary_read" ? "btn-active" : ""}" data-status="${esc(v.id)}" data-val="summary_read">${esc(_tr("card_summary_btn", "Wystarczył skrót"))}</button>
           <button class="btn btn-sm ${v.status === "skipped" ? "btn-active" : ""}" data-status="${esc(v.id)}" data-val="skipped">${esc(_tr("card_skip_btn", "Pomiń"))}</button>
@@ -765,6 +824,19 @@ async function openVideoModal(videoId) {
     .map((t) => `<option value="${t.id}">${esc(t.name)}</option>`)
     .join("");
 
+  const modalSched = fmtScheduleTime(v.scheduled_start_at);
+  const modalIsUpcoming = v.live_status === "upcoming" || Boolean(v.is_upcoming);
+  const modalIsLiveNow = v.live_status === "live";
+  const modalSchedBanner = modalIsUpcoming
+    ? `<div class="upcoming-banner">${esc(
+        modalSched
+          ? _tr("card_upcoming_hint", "Zaplanowana transmisja na {time} — streszczenie AI będzie dostępne po emisji.").replace("{time}", modalSched)
+          : _tr("card_upcoming_hint_generic", "Materiał jeszcze się nie odbył — streszczenie AI będzie dostępne po zakończeniu emisji.")
+      )}</div>`
+    : modalIsLiveNow
+    ? `<div class="upcoming-banner">${esc(_tr("card_live_now_hint", "Transmisja trwa obecnie na żywo — analiza AI będzie dostępna po zakończeniu."))}</div>`
+    : "";
+
   document.getElementById("video-detail-content").innerHTML = `
     <div class="modal-header">
       <div>
@@ -772,6 +844,8 @@ async function openVideoModal(videoId) {
           <strong>${esc(v.channel_title || "")}</strong>
           ${v.source === "collab" || v.collab_for_channel_id ? `<span class="badge badge-collab">${esc(v.collab_for_channel_title ? `Collab: ${v.collab_for_channel_title}` : "Collab")}</span>` : ""}
           ${v.series_name ? `<span class="badge badge-series">📺 ${esc(v.series_name)}</span>` : ""}
+          ${modalIsUpcoming ? `<span class="badge badge-upcoming">${esc(modalSched ? `${_tr("card_upcoming_prefix", "⏳ Zaplanowane:")} ${modalSched}` : _tr("card_upcoming_generic", "⏳ Zaplanowana premiera / LIVE"))}</span>` : ""}
+          ${modalIsLiveNow ? `<span class="badge badge-live-now">${esc(_tr("card_live_now", "🔴 TRWA NA ŻYWO"))}</span>` : ""}
           <span>${esc(fmtPubDate(v))}</span>
           ${dur ? `<span>${esc(dur)}</span>` : ""}
           ${v.has_transcript ? `<span class="badge badge-watch">Transkrypcja (${esc(v.transcript_lang || "ok")})</span>` : `<span class="badge">Brak transkrypcji</span>`}
@@ -781,12 +855,14 @@ async function openVideoModal(videoId) {
       <button class="btn btn-sm" data-close-modal="modal-video-detail">Zamknij</button>
     </div>
 
+    ${modalSchedBanner}
+
     <div class="video-actions" style="margin-bottom:12px;">
       <a class="btn btn-sm btn-primary" href="${esc(watchFromHref)}" target="_blank" rel="noopener">
         Otwórz na YouTube ${analysis?.watch_from_timestamp ? `od ${esc(analysis.watch_from_timestamp)}` : ""} ↗
       </a>
       <button class="btn btn-sm" id="modal-btn-enrich">Pobierz transkrypcję + komentarze</button>
-      <button class="btn btn-sm btn-primary" id="modal-btn-analyze">Analizuj AI</button>
+      <button class="btn btn-sm btn-primary" id="modal-btn-analyze">${esc(modalIsUpcoming ? _tr("card_check_aired_btn", "Sprawdź status") : _tr("card_analyze_btn", "Analizuj AI"))}</button>
       <button class="btn btn-sm" id="modal-btn-copy-prompt">Kopiuj prompt do Gemini Pro / NotebookLM</button>
     </div>
 
@@ -809,11 +885,11 @@ async function openVideoModal(videoId) {
             .join("")}
         </div>
         <div class="video-actions">
-          ${Object.entries(PRIORITY_META)
-            .map(
-              ([k, meta]) =>
-                `<button class="btn btn-sm ${String(v.priority_tag || "") === k ? "btn-active" : ""}" data-modal-priority="${k}" data-current="${esc(v.priority_tag || "")}">${meta.label}</button>`
-            )
+          ${PRIORITY_KEYS
+            .map((k) => {
+              const meta = getPriorityMeta(k);
+              return `<button class="btn btn-sm ${String(v.priority_tag || "") === k ? "btn-active" : ""}" data-modal-priority="${k}" data-current="${esc(v.priority_tag || "")}">${meta.label}</button>`;
+            })
             .join("")}
         </div>
       </div>
@@ -833,8 +909,8 @@ async function openVideoModal(videoId) {
         ? `
         <div class="card" style="background:var(--surface-2);">
           <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-            <span class="badge ${(VERDICT_META[analysis.verdict] || VERDICT_META.summary_enough).cls}">
-              Werdykt: ${(VERDICT_META[analysis.verdict] || VERDICT_META.summary_enough).label}
+            <span class="badge ${getVerdictMeta(analysis.verdict).cls}">
+              Werdykt: ${getVerdictMeta(analysis.verdict).label}
             </span>
             <span class="badge">Dopasowanie: ${analysis.fit_score}/10</span>
             <span class="badge">Gęstość wiedzy: ${analysis.value_density}/10</span>
@@ -1457,7 +1533,10 @@ async function analyzeSingleVideo(videoId) {
 async function runBatchAnalyze() {
   let ids = Array.from(state.selectedVideoIds);
   if (!ids.length) {
-    ids = state.videos.filter((v) => !v.ai_analysis).slice(0, 10).map((v) => v.id);
+    ids = state.videos
+      .filter((v) => !v.ai_analysis && v.live_status !== "upcoming" && !v.is_upcoming)
+      .slice(0, 10)
+      .map((v) => v.id);
   }
   if (!ids.length) {
     toast("Brak zaznaczonych lub nieprzeanalizowanych filmów.", "error");
@@ -1475,6 +1554,7 @@ async function runBatchAnalyze() {
   box.classList.remove("hidden");
 
   let okCount = 0;
+  let upcomingSkipped = 0;
   for (let i = 0; i < ids.length; i++) {
     const vid = ids[i];
     const progress = Math.round(((i + 1) / ids.length) * 100);
@@ -1482,8 +1562,12 @@ async function runBatchAnalyze() {
     pct.textContent = `${progress}%`;
     fill.style.width = `${progress}%`;
     try {
-      await api(`/api/videos/${encodeURIComponent(vid)}/analyze`, { method: "POST" });
-      okCount++;
+      const r = await api(`/api/videos/${encodeURIComponent(vid)}/analyze`, { method: "POST" });
+      if (r.mode === "upcoming" || r.mode === "live_now") {
+        upcomingSkipped++;
+      } else {
+        okCount++;
+      }
     } catch (err) {
       toast(`Błąd przy ${vid}: ${err.message}`, "error");
     }
@@ -1499,7 +1583,12 @@ async function runBatchAnalyze() {
     }
   }
   await loadInbox();
-  toast(`Przeanalizowano ${okCount}/${ids.length} filmów.`, "ok");
+  toast(
+    upcomingSkipped > 0
+      ? `Przeanalizowano ${okCount}/${ids.length} filmów (pominięto ${upcomingSkipped} przed emisją).`
+      : `Przeanalizowano ${okCount}/${ids.length} filmów.`,
+    "ok"
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1664,11 +1753,15 @@ document.addEventListener("click", async (ev) => {
   if (analyzeVid) {
     const btn = t.closest("[data-analyze-one]");
     btn.disabled = true;
-    btn.textContent = "Analizuję...";
+    btn.textContent = "Sprawdzam...";
     try {
-      await analyzeSingleVideo(analyzeVid);
+      const res = await analyzeSingleVideo(analyzeVid);
       await refreshActiveView();
-      toast("Analiza zakończona.", "ok");
+      if (res?.mode === "upcoming" || res?.mode === "live_now") {
+        toast(res.message, "ok");
+      } else {
+        toast("Analiza zakończona.", "ok");
+      }
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -1749,12 +1842,16 @@ document.addEventListener("click", async (ev) => {
 
   if (t.id === "modal-btn-analyze" && state.currentModalVideoId) {
     t.disabled = true;
-    t.textContent = "Analizowanie...";
+    t.textContent = "Sprawdzam...";
     try {
-      await analyzeSingleVideo(state.currentModalVideoId);
+      const res = await analyzeSingleVideo(state.currentModalVideoId);
       await openVideoModal(state.currentModalVideoId);
-      await loadInbox();
-      toast("Gotowe!", "ok");
+      await refreshActiveView();
+      if (res?.mode === "upcoming" || res?.mode === "live_now") {
+        toast(res.message, "ok");
+      } else {
+        toast("Gotowe!", "ok");
+      }
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -3129,9 +3226,13 @@ document.addEventListener("keydown", async (ev) => {
     ev.preventDefault();
     toast(`Analizowanie: ${activeVideo.title.slice(0, 40)}...`, "ok");
     try {
-      await analyzeSingleVideo(activeVideo.id);
+      const res = await analyzeSingleVideo(activeVideo.id);
       await loadInbox();
-      toast("Analiza AI zakończona.", "ok");
+      if (res?.mode === "upcoming" || res?.mode === "live_now") {
+        toast(res.message, "ok");
+      } else {
+        toast("Analiza AI zakończona.", "ok");
+      }
     } catch (err) {
       toast(err.message, "error");
     }

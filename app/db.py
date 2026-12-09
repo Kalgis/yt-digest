@@ -215,6 +215,8 @@ def init_db(db_path: Path | str | None = None) -> None:
             ("content_format", "TEXT"),
             ("seen_impressions", "INTEGER NOT NULL DEFAULT 0"),
             ("last_seen_in_feed_at", "TEXT"),
+            ("live_status", "TEXT"),
+            ("scheduled_start_at", "TEXT"),
         ):
             if col_name not in cols:
                 conn.execute(f"ALTER TABLE videos ADD COLUMN {col_name} {col_type}")
@@ -277,6 +279,7 @@ def deserialize_video(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     data["ai_analysis"] = _json_loads(data.get("ai_analysis_json"), None)
     data["has_transcript"] = bool(data.get("transcript_text"))
     data["transcript_length"] = len(data.get("transcript_text") or "")
+    data["is_upcoming"] = data.get("live_status") == "upcoming"
     return data
 
 
@@ -583,6 +586,8 @@ def upsert_video(
     video_folder: str | None = None,
     series_name: str | None = None,
     content_format: str | None = None,
+    live_status: str | None = None,
+    scheduled_start_at: str | None = None,
 ) -> dict[str, Any]:
     """Insert a video or refresh missing metadata if it already exists."""
     now = utc_now_iso()
@@ -599,8 +604,8 @@ def upsert_video(
                 id, channel_id, channel_title, title, url, published_at,
                 duration_sec, description, thumbnail_url, source,
                 collab_for_channel_id, status, user_rating, priority_tag, user_note, rated_at,
-                video_folder, series_name, content_format, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                video_folder, series_name, content_format, live_status, scheduled_start_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 video_id,
@@ -622,6 +627,8 @@ def upsert_video(
                 video_folder,
                 series_name,
                 content_format,
+                live_status,
+                scheduled_start_at,
                 now,
             ),
         )
@@ -639,7 +646,9 @@ def upsert_video(
                 collab_for_channel_id = COALESCE(?, collab_for_channel_id),
                 video_folder = COALESCE(?, video_folder),
                 series_name = COALESCE(?, series_name),
-                content_format = COALESCE(?, content_format)
+                content_format = COALESCE(?, content_format),
+                live_status = COALESCE(?, live_status),
+                scheduled_start_at = COALESCE(?, scheduled_start_at)
             WHERE id = ?
             """,
             (
@@ -654,6 +663,8 @@ def upsert_video(
                 video_folder,
                 series_name,
                 content_format,
+                live_status,
+                scheduled_start_at,
                 video_id,
             ),
         )
@@ -950,11 +961,15 @@ def save_video_enrichment(
     transcript_text: str | None = None,
     transcript_lang: str | None = None,
     comments: list[dict[str, Any]] | None = None,
+    live_status: Any = _UNSET,
+    scheduled_start_at: Any = _UNSET,
 ) -> dict[str, Any] | None:
     """Persist fetched metadata, transcript, chapters, links, and filtered comments."""
-    existing = conn.execute("SELECT id FROM videos WHERE id = ?", (video_id,)).fetchone()
+    existing = conn.execute("SELECT id, live_status, scheduled_start_at FROM videos WHERE id = ?", (video_id,)).fetchone()
     if not existing:
         return None
+    new_live_status = existing["live_status"] if live_status is _UNSET else live_status
+    new_scheduled_at = existing["scheduled_start_at"] if scheduled_start_at is _UNSET else scheduled_start_at
     conn.execute(
         """
         UPDATE videos
@@ -969,7 +984,9 @@ def save_video_enrichment(
             links_json = COALESCE(?, links_json),
             transcript_text = COALESCE(?, transcript_text),
             transcript_lang = COALESCE(?, transcript_lang),
-            comments_json = COALESCE(?, comments_json)
+            comments_json = COALESCE(?, comments_json),
+            live_status = ?,
+            scheduled_start_at = ?
         WHERE id = ?
         """,
         (
@@ -985,10 +1002,35 @@ def save_video_enrichment(
             transcript_text,
             transcript_lang,
             json.dumps(comments, ensure_ascii=False) if comments is not None else None,
+            new_live_status,
+            new_scheduled_at,
             video_id,
         ),
     )
     return get_video(conn, video_id)
+
+
+def update_video_live_metadata(
+    conn: sqlite3.Connection,
+    video_id: str,
+    *,
+    live_status: str | None,
+    scheduled_start_at: str | None = None,
+    duration_sec: int | None = None,
+    content_format: str | None = None,
+) -> None:
+    """Update live/upcoming status, scheduled start time, and fallback duration/format."""
+    conn.execute(
+        """
+        UPDATE videos
+        SET live_status = ?,
+            scheduled_start_at = ?,
+            duration_sec = COALESCE(?, duration_sec),
+            content_format = COALESCE(?, content_format)
+        WHERE id = ?
+        """,
+        (live_status, scheduled_start_at, duration_sec, content_format, video_id),
+    )
 
 
 def save_video_analysis(

@@ -963,6 +963,30 @@ th {
   color: #fca5a5;
 }
 
+.badge-live-now {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fecaca;
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  font-weight: 700;
+}
+
+.badge-upcoming {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-weight: 600;
+}
+
+.upcoming-banner {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: var(--text);
+  font-size: 0.85rem;
+  margin-bottom: 8px;
+}
+
 .badge-podcast {
   background: rgba(168, 85, 247, 0.18);
   color: #d8b4fe;

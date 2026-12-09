@@ -947,6 +947,116 @@ def _fetch_comments_via_yt_api(video_id: str, api_key: str, max_results: int = 4
     return raw
 
 
+def parse_watch_live_metadata(html_text: str) -> dict[str, Any]:
+    """Parse upcoming/live broadcast status, scheduled start timestamp, and length from YouTube watch HTML."""
+    text = html_text or ""
+    if not text:
+        return {}
+
+    m_upcoming = re.search(r'"isUpcoming"\s*:\s*(true|false)', text)
+    m_live_now = re.search(r'"isLiveNow"\s*:\s*(true|false)', text)
+    m_live_content = re.search(r'"isLiveContent"\s*:\s*(true|false)', text)
+    m_start_ts = re.search(r'"startTimestamp"\s*:\s*"([^"]+)"', text)
+    m_sched_epoch = re.search(r'"scheduledStartTime"\s*:\s*"(\d+)"', text)
+    m_play_status = re.search(r'"status"\s*:\s*"(LIVE_STREAM_OFFLINE|OK|UNPLAYABLE)"', text)
+    m_len = re.search(r'"lengthSeconds"\s*:\s*"(\d+)"', text)
+
+    is_upcoming = bool(m_upcoming and m_upcoming.group(1) == "true")
+    is_live_now = bool(m_live_now and m_live_now.group(1) == "true")
+    is_live_content = bool(m_live_content and m_live_content.group(1) == "true")
+    play_status = m_play_status.group(1) if m_play_status else ""
+
+    scheduled_start_at: str | None = None
+    if m_start_ts:
+        raw_ts = m_start_ts.group(1).strip()
+        try:
+            dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            scheduled_start_at = dt.astimezone(timezone.utc).isoformat()
+        except ValueError:
+            scheduled_start_at = raw_ts or None
+    if not scheduled_start_at and m_sched_epoch:
+        try:
+            epoch_val = int(m_sched_epoch.group(1))
+            if epoch_val > 0:
+                scheduled_start_at = datetime.fromtimestamp(epoch_val, tz=timezone.utc).isoformat()
+        except (ValueError, OSError):
+            pass
+
+    if is_upcoming or play_status == "LIVE_STREAM_OFFLINE":
+        live_status = "upcoming"
+    elif is_live_now:
+        live_status = "live"
+    elif is_live_content:
+        live_status = "was_live"
+    else:
+        live_status = "none"
+
+    duration_sec: int | None = None
+    if m_len and live_status not in ("upcoming", "live"):
+        try:
+            secs = int(m_len.group(1))
+            if secs > 0:
+                duration_sec = secs
+        except ValueError:
+            pass
+
+    return {
+        "live_status": live_status,
+        "scheduled_start_at": scheduled_start_at if live_status in ("upcoming", "live") else None,
+        "duration_sec": duration_sec,
+    }
+
+
+def fetch_watch_live_metadata(video_id: str, timeout: float = 8.0) -> dict[str, Any]:
+    """Synchronously fetch YouTube watch page and extract live/upcoming schedule metadata."""
+    if not video_id:
+        return {}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=True, headers=headers) as client:
+            resp = client.get(f"https://www.youtube.com/watch?v={video_id}")
+            if resp.status_code != 200:
+                return {}
+            return parse_watch_live_metadata(resp.text)
+    except Exception:
+        return {}
+
+
+async def probe_live_statuses_async(
+    video_ids: list[str],
+    concurrency: int = 8,
+    timeout: float = 8.0,
+) -> dict[str, dict[str, Any]]:
+    """Concurrently probe YouTube watch pages for upcoming/live broadcast status."""
+    clean_ids = [vid for vid in dict.fromkeys(video_ids) if vid]
+    if not clean_ids:
+        return {}
+    sem = asyncio.Semaphore(max(1, concurrency))
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    out: dict[str, dict[str, Any]] = {}
+
+    async def _one(client: httpx.AsyncClient, vid: str) -> None:
+        async with sem:
+            try:
+                resp = await client.get(f"https://www.youtube.com/watch?v={vid}")
+                if resp.status_code == 200:
+                    meta = parse_watch_live_metadata(resp.text)
+                    if meta:
+                        out[vid] = meta
+            except Exception:
+                return
+
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
+        await asyncio.gather(*[_one(client, vid) for vid in clean_ids])
+    return out
+
+
 def fetch_video_enrichment(
     video_id: str,
     youtube_api_key: str = "",
@@ -954,6 +1064,26 @@ def fetch_video_enrichment(
 ) -> dict[str, Any]:
     """Fetch full metadata, chapters, classified links, filtered comments, and transcript."""
     video_url = f"https://www.youtube.com/watch?v={video_id}"
+    live_meta = fetch_watch_live_metadata(video_id)
+    if live_meta.get("live_status") == "upcoming":
+        return {
+            "video_id": video_id,
+            "title": None,
+            "channel_id": None,
+            "channel_title": None,
+            "published_at": None,
+            "duration_sec": None,
+            "description": None,
+            "thumbnail_url": None,
+            "chapters": [],
+            "links": [],
+            "comments": [],
+            "transcript_text": None,
+            "transcript_lang": None,
+            "live_status": "upcoming",
+            "scheduled_start_at": live_meta.get("scheduled_start_at"),
+        }
+
     meta: dict[str, Any] = {}
     raw_comments: list[dict[str, Any]] = []
 
@@ -995,7 +1125,7 @@ def fetch_video_enrichment(
             pass
 
     description = meta.get("description") or ""
-    duration_sec = int(meta["duration"]) if meta.get("duration") else None
+    duration_sec = int(meta["duration"]) if meta.get("duration") else live_meta.get("duration_sec")
     chapters = parse_chapters(meta.get("chapters"), description, duration_sec)
     links = extract_and_classify_links(description)
     channel_title = meta.get("channel") or meta.get("uploader")
@@ -1022,6 +1152,8 @@ def fetch_video_enrichment(
         "comments": comments,
         "transcript_text": transcript_text,
         "transcript_lang": transcript_lang,
+        "live_status": live_meta.get("live_status"),
+        "scheduled_start_at": live_meta.get("scheduled_start_at"),
     }
 
 

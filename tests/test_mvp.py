@@ -2331,3 +2331,94 @@ def test_rss_sync_includes_watchlist_channels_into_explore(tmp_path: Path, monke
         assert explore_ids == {"wl_rss_0001"}
 
 
+def test_upcoming_live_detection_and_graceful_analyze(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # 1. Unit parsing of YouTube watch HTML fragments
+    upcoming_html = (
+        '{"videoDetails":{"isUpcoming":true,"isLiveContent":false},'
+        '"playabilityStatus":{"status":"LIVE_STREAM_OFFLINE"},'
+        '"liveBroadcastDetails":{"isLiveNow":false,"startTimestamp":"2026-12-09T19:05:00+00:00"}}'
+    )
+    up_meta = youtube_service.parse_watch_live_metadata(upcoming_html)
+    assert up_meta["live_status"] == "upcoming"
+    assert up_meta["scheduled_start_at"] == "2026-12-09T19:05:00+00:00"
+    assert up_meta["duration_sec"] is None
+
+    live_html = '{"isUpcoming":false,"isLiveNow":true,"isLiveContent":true,"startTimestamp":"2026-12-09T18:00:00+00:00"}'
+    live_meta = youtube_service.parse_watch_live_metadata(live_html)
+    assert live_meta["live_status"] == "live"
+    assert live_meta["duration_sec"] is None
+
+    vod_html = '{"isUpcoming":false,"isLiveNow":false,"isLiveContent":true,"lengthSeconds":"4200"}'
+    vod_meta = youtube_service.parse_watch_live_metadata(vod_html)
+    assert vod_meta["live_status"] == "was_live"
+    assert vod_meta["duration_sec"] == 4200
+    assert vod_meta["scheduled_start_at"] is None
+
+    # 2. Integration: /analyze returns 200 calm notice (never 502) and persists schedule
+    temp_db = tmp_path / "test_upcoming.db"
+    monkeypatch.setenv("YT_DIGEST_DB_PATH", str(temp_db))
+    monkeypatch.setenv("YT_DIGEST_DISABLE_STARTUP_SYNC", "1")
+    db.init_db(temp_db)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with db.get_connection(temp_db) as conn:
+        db.upsert_channel(conn, channel_id="UC_UPCOMING_1111111111", title="Live Ch", tier="core")
+        db.upsert_video(
+            conn,
+            video_id="upcoming001",
+            title="Wieczorny program LIVE",
+            url="https://www.youtube.com/watch?v=upcoming001",
+            channel_id="UC_UPCOMING_1111111111",
+            channel_title="Live Ch",
+            published_at=now_iso,
+            content_format="live",
+        )
+        db.upsert_video(
+            conn,
+            video_id="aired_vod_2",
+            title="Gotowy odcinek VOD",
+            url="https://www.youtube.com/watch?v=aired_vod_2",
+            channel_id="UC_UPCOMING_1111111111",
+            channel_title="Live Ch",
+            published_at=now_iso,
+            duration_sec=900,
+        )
+        db.update_settings(conn, {"llm_provider": "manual"})
+
+    monkeypatch.setattr(
+        youtube_service,
+        "fetch_watch_live_metadata",
+        lambda vid, timeout=8.0: {
+            "live_status": "upcoming",
+            "scheduled_start_at": "2026-12-09T19:05:00+00:00",
+            "duration_sec": None,
+        },
+    )
+
+    llm_called = []
+
+    async def fail_if_llm_called(*args, **kwargs):
+        llm_called.append(True)
+        raise AssertionError("LLM should not be called for upcoming streams")
+
+    monkeypatch.setattr(llm_service, "analyze_video_with_ai", fail_if_llm_called)
+
+    with TestClient(app) as client:
+        r_an = client.post("/api/videos/upcoming001/analyze")
+        assert r_an.status_code == 200
+        body = r_an.json()
+        assert body["mode"] == "upcoming"
+        assert body["scheduled_start_at"] == "2026-12-09T19:05:00+00:00"
+        assert "Zaplanowana transmisja" in body["message"]
+        assert body["video"]["is_upcoming"] is True
+        assert llm_called == []
+
+        # Digest excludes upcoming video when aired videos exist
+        r_dig = client.post("/api/digests/generate", json={"force": True, "analyze_limit": 0})
+        assert r_dig.status_code == 200
+        top_ids = {v["id"] for v in r_dig.json()["digest"]["top_videos"]}
+        assert "aired_vod_2" in top_ids
+        assert "upcoming001" not in top_ids
+
+
+
